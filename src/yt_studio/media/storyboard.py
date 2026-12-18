@@ -9,8 +9,9 @@ from yt_studio.media.assembly import validate_work_filename
 from yt_studio.schemas import EpisodePreflightRequest
 
 SUBTITLE_STYLE = (
-    "FontName=DejaVu Sans,FontSize=18,PrimaryColour=&H00F8FAFC,"
-    "BackColour=&H800F172A,BorderStyle=3,Outline=1,Alignment=2,MarginV=42"
+    "FontName=DejaVu Sans,FontSize=11,PrimaryColour=&H00FCFAF8,"
+    "OutlineColour=&H552A170F,BackColour=&H552A170F,"
+    "BorderStyle=3,Outline=2,Shadow=0,Alignment=2,MarginV=10"
 )
 
 STORYBOARD_RENDER_SCRIPT = '''
@@ -75,7 +76,7 @@ def _render_hook_slide(out_path: Path, title: str) -> None:
         4.0, 0.35, "Thin nm Barrier  |  Transmission > 0%", color=MUTED, fontsize=15, ha="center"
     )
 
-    fig.tight_layout(rect=(0.0, 0.02, 1.0, 0.90))
+    fig.tight_layout(rect=(0.0, 0.16, 1.0, 0.90))
     fig.savefig(out_path, dpi=100, facecolor=BG)
     plt.close(fig)
 
@@ -104,7 +105,7 @@ def _render_wave_slide(out_path: Path, title: str) -> None:
     ax.tick_params(colors=MUTED, labelsize=14)
     ax.legend(facecolor=PANEL, edgecolor=BORDER, labelcolor=TEXT, fontsize=15, loc="upper right")
     ax.grid(color=PANEL, linewidth=0.9)
-    fig.tight_layout()
+    fig.tight_layout(rect=(0.0, 0.16, 1.0, 0.98))
     fig.savefig(out_path, dpi=100, facecolor=BG)
     plt.close(fig)
 
@@ -146,15 +147,15 @@ def _render_flash_slide(out_path: Path, title: str) -> None:
     )
 
     ax.annotate(
-        "", xy=(6.0, 3.02), xytext=(6.0, 1.82),
+        "", xy=(8.55, 3.02), xytext=(8.55, 1.82),
         arrowprops={"arrowstyle": "->", "color": YELLOW, "lw": 4.0, "ls": "--"},
     )
     ax.text(
-        9.35, 2.45, "Fowler-Nordheim\\nTunneling",
+        9.25, 2.42, "Fowler-Nordheim\\nTunneling",
         color=YELLOW, fontsize=15, va="center", fontweight="bold",
     )
 
-    fig.tight_layout()
+    fig.tight_layout(rect=(0.0, 0.16, 1.0, 0.98))
     fig.savefig(out_path, dpi=100, facecolor=BG)
     plt.close(fig)
 

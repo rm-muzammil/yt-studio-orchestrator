@@ -1,0 +1,70 @@
+{
+  "name": "Ilm Decode - Governed YouTube Upload & HITL Publish",
+  "active": false,
+  "nodes": [
+    {
+      "id": "wh-upload-private",
+      "name": "Webhook: upload-yt-private",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 220],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "upload-yt-private",
+        "responseMode": "lastNode"
+      }
+    },
+    {
+      "id": "yt-insert-private",
+      "name": "YouTube Data API: Draft Private Metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [540, 220],
+      "parameters": {
+        "method": "POST",
+        "url": "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "youTubeOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"snippet\":{\"title\":\"{{$json.body.title}}\",\"defaultLanguage\":\"en\",\"description\":\"Sources:\\n{{$json.body.sources.join('\\n')}}\"},\"status\":{\"privacyStatus\":\"private\",\"selfDeclaredMadeForKids\":false,\"containsSyntheticMedia\":{{$json.body.ai_disclosure_required || false}}}}"
+      }
+    },
+    {
+      "id": "wh-publish-public",
+      "name": "Webhook: publish-yt-public",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 440],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "publish-yt-public",
+        "responseMode": "lastNode"
+      }
+    },
+    {
+      "id": "yt-update-public",
+      "name": "YouTube Data API: Publish Approved Video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [540, 440],
+      "parameters": {
+        "method": "PUT",
+        "url": "https://www.googleapis.com/youtube/v3/videos?part=status",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "youTubeOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"id\":\"{{$json.body.youtube_video_id}}\",\"status\":{\"privacyStatus\":\"public\",\"containsSyntheticMedia\":{{$json.body.ai_disclosure_required || false}}}}"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook: upload-yt-private": {
+      "main": [[{"node": "YouTube Data API: Draft Private Metadata", "type": "main", "index": 0}]]
+    },
+    "Webhook: publish-yt-public": {
+      "main": [[{"node": "YouTube Data API: Publish Approved Video", "type": "main", "index": 0}]]
+    }
+  }
+}

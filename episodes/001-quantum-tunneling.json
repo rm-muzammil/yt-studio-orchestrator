@@ -1,0 +1,56 @@
+{
+  "episode": {
+    "episode_id": "001-quantum-tunneling",
+    "title": "Why Electrons Walk Through Solid Walls Inside Your Phone",
+    "format_type": "long_form",
+    "primary_language": "en",
+    "localized_audio_languages": ["ur"],
+    "estimated_duration_seconds": 610,
+    "has_realistic_synthetic_media": false,
+    "ai_disclosure_required": false,
+    "ai_disclosure_reason": "Stylized matplotlib/vector scientific diagrams only; no realistic synthetic scenes."
+  },
+  "draft": {
+    "segments": [
+      {
+        "segment_id": "hook",
+        "text": "Imagine throwing a tennis ball against concrete and watching it pass cleanly to the other side. Why do real electrons actually break that everyday rule inside the memory chip holding your photos?",
+        "requires_citation": true,
+        "cited_chunk_ids": ["arxiv-01"],
+        "asset_source_type": "python_render"
+      },
+      {
+        "segment_id": "body-wave",
+        "text": "At the atomic scale, electrons behave less like tiny marbles and more like spreading ripples of probability. When a ripple hits a thin insulating wall, its amplitude drops steeply rather than stopping dead at zero.",
+        "requires_citation": true,
+        "cited_chunk_ids": ["arxiv-01"],
+        "asset_source_type": "python_render"
+      },
+      {
+        "segment_id": "body-flash",
+        "text": "Inside NAND flash storage, engineers exploit that faint leak intentionally. Applying a brief voltage spike lets trapped charge slip past an ultra-thin silicon dioxide gap, locking binary ones and zeros in place for years without battery power.",
+        "requires_citation": true,
+        "cited_chunk_ids": ["ieee-flash-02"],
+        "asset_source_type": "python_render"
+      }
+    ]
+  },
+  "sources": [
+    {
+      "chunk_id": "arxiv-01",
+      "url": "https://arxiv.org/abs/quant-ph/0000001",
+      "title": "Potential Barrier Transmission Overview",
+      "text": "Matter waves decay exponentially inside finite potential barriers, creating non-zero transmission probability when barrier width approaches atomic nanometers."
+    },
+    {
+      "chunk_id": "ieee-flash-02",
+      "url": "https://ieeexplore.ieee.org/",
+      "title": "Fowler-Nordheim Tunneling in Non-Volatile Memory",
+      "text": "Flash cells program and erase floating gates via electric-field-assisted tunneling across thin dielectric oxide layers while maintaining retention unpowered."
+    }
+  ],
+  "prior_scripts": [
+    "How deep-sea optical fibers steer laser pulses around continents using glass cladding refraction."
+  ],
+  "enforce_midroll_length": true
+}

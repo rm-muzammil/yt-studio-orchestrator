@@ -34,6 +34,7 @@ def build_ffmpeg_assembly_args(
     vf_parts = [
         "scale=1920:1080:force_original_aspect_ratio=decrease",
         "pad=1920:1080:(ow-iw)/2:(oh-ih)/2",
+        "format=yuv420p",
     ]
     if burn_captions:
         if not srt_filename:
@@ -56,8 +57,14 @@ def build_ffmpeg_assembly_args(
         ",".join(vf_parts),
         "-c:v",
         "libx264",
+        "-preset",
+        "veryfast",
         "-tune",
         "stillimage",
+        "-threads",
+        "1",
+        "-x264-params",
+        "rc-lookahead=10:ref=1:bframes=2:mbtree=0",
         "-pix_fmt",
         "yuv420p",
         "-c:a",

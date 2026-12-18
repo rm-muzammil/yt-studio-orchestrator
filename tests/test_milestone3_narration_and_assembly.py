@@ -70,6 +70,10 @@ def test_ffmpeg_assembly_args_and_filename_guard() -> None:
     assert cmd[0] == "ffmpeg"
     assert any("subtitles=/work/captions_en.srt" in arg for arg in cmd)
     assert "-movflags" in cmd and "+faststart" in cmd
+    assert "veryfast" in cmd
+    assert "-threads" in cmd and "1" in cmd
+    assert any("format=yuv420p,subtitles=" in arg for arg in cmd)
+    assert "rc-lookahead=10:ref=1:bframes=2:mbtree=0" in cmd
 
     with pytest.raises(ValueError, match="Unsafe media filename"):
         validate_work_filename("../escape.srt")

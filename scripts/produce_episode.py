@@ -178,7 +178,10 @@ def _render_assets(
         container_user=container_user,
     )
     if mp4_res.exit_code != 0:
-        raise RuntimeError(f"FFmpeg assembly failed:\n{mp4_res.stderr or mp4_res.stdout}")
+        raise RuntimeError(
+            f"FFmpeg assembly failed (exit={mp4_res.exit_code}, "
+            f"timed_out={mp4_res.timed_out}):\n{mp4_res.stderr or mp4_res.stdout}"
+        )
 
     diagram_path = job_dir / "barrier_diagram.png"
     video_path = job_dir / output_mp4

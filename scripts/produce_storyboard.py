@@ -16,9 +16,10 @@ from yt_studio.media.narration import (
 from yt_studio.media.sandbox_runner import run_media_render, validate_job_dir
 from yt_studio.media.storyboard import (
     STORYBOARD_RENDER_SCRIPT,
-    StoryboardSlide,
-    build_concat_demuxer_content,
-    build_ffmpeg_storyboard_args,
+    build_ffmpeg_mux_args,
+    build_ffmpeg_segment_args,
+    build_segment_concat_content,
+    compute_segment_frame_counts,
     write_storyboard_input,
 )
 from yt_studio.pipeline.orchestrator import run_preflight_gate
@@ -75,6 +76,7 @@ def main() -> None:
     parser.add_argument("episode_json", type=Path)
     parser.add_argument("--audio-file", type=Path, default=None)
     parser.add_argument("--burn-captions", action="store_true")
+    parser.add_argument("--fps", type=int, default=24)
     parser.add_argument("--output", default="episode_storyboard_en.mp4")
     parser.add_argument("--container-user", default="65534:65534")
     args = parser.parse_args()
@@ -130,56 +132,84 @@ def main() -> None:
             f"timed_out={slide_res.timed_out}):\n{slide_res.stderr or slide_res.stdout}"
         )
 
-    slides = [
-        StoryboardSlide(
-            segment_id=seg.segment_id,
-            image_filename=f"slide_{idx:03d}.png",
-            duration_seconds=dur,
-        )
-        for idx, (seg, dur) in enumerate(zip(req.draft.segments, durations, strict=True), start=1)
-    ]
-    concat_path = job_dir / "slides.txt"
-    concat_path.write_text(build_concat_demuxer_content(slides), encoding="utf-8")
+    # 3. Encode each slide independently via -loop 1 (O(1) RAM regardless of episode length)
+    frame_counts = compute_segment_frame_counts(durations, fps=args.fps)
+    segment_files: list[str] = []
+    slide_hashes: dict[str, str] = {}
+    pairs = zip(req.draft.segments, durations, frame_counts, strict=True)
 
-    # 3. Assemble final CFR multi-slide MP4 (+ optional libass caption burn-in)
-    ffmpeg_args = build_ffmpeg_storyboard_args(
+    for idx, (seg, dur, frames) in enumerate(pairs, start=1):
+        img_name = f"slide_{idx:03d}.png"
+        seg_mp4 = f"seg_{idx:03d}.mp4"
+        seg_srt: str | None = None
+        if args.burn_captions:
+            seg_srt = f"seg_{idx:03d}.srt"
+            (job_dir / seg_srt).write_text(build_srt_cues([seg], [dur]), encoding="utf-8")
+
+        seg_args = build_ffmpeg_segment_args(
+            image_filename=img_name,
+            output_filename=seg_mp4,
+            frame_count=frames,
+            srt_filename=seg_srt,
+            burn_captions=args.burn_captions,
+            fps=args.fps,
+        )
+        seg_res = run_media_render(
+            episode_id=episode_id,
+            media_jobs_root=settings.media_jobs_root,
+            container_args=seg_args,
+            image=settings.media_sandbox_image,
+            memory_limit=settings.media_memory_limit,
+            cpu_limit=settings.media_cpu_limit,
+            pids_limit=settings.media_pids_limit,
+            container_user=args.container_user,
+            timeout_seconds=120.0,
+        )
+        if seg_res.exit_code != 0:
+            raise RuntimeError(
+                f"Segment {idx:03d} encode failed (exit={seg_res.exit_code}, "
+                f"timed_out={seg_res.timed_out}):\n{seg_res.stderr or seg_res.stdout}"
+            )
+        segment_files.append(seg_mp4)
+        slide_hashes[img_name] = _sha256_file(job_dir / img_name)
+
+    # 4. Stream-copy concat video segments + 48 kHz stereo AAC audio
+    concat_path = job_dir / "segments.txt"
+    concat_path.write_text(build_segment_concat_content(segment_files), encoding="utf-8")
+    mux_args = build_ffmpeg_mux_args(
         concat_filename=concat_path.name,
         audio_filename=audio_path.name,
         output_filename=args.output,
-        srt_filename=srt_path.name,
-        burn_captions=args.burn_captions,
     )
-    mp4_res = run_media_render(
+    mux_res = run_media_render(
         episode_id=episode_id,
         media_jobs_root=settings.media_jobs_root,
-        container_args=ffmpeg_args,
+        container_args=mux_args,
         image=settings.media_sandbox_image,
         memory_limit=settings.media_memory_limit,
         cpu_limit=settings.media_cpu_limit,
         pids_limit=settings.media_pids_limit,
         container_user=args.container_user,
-        timeout_seconds=180.0,
+        timeout_seconds=120.0,
     )
-    if mp4_res.exit_code != 0:
+    if mux_res.exit_code != 0:
         raise RuntimeError(
-            f"Storyboard FFmpeg assembly failed (exit={mp4_res.exit_code}, "
-            f"timed_out={mp4_res.timed_out}):\n{mp4_res.stderr or mp4_res.stdout}"
+            f"Storyboard mux failed (exit={mux_res.exit_code}, "
+            f"timed_out={mux_res.timed_out}):\n{mux_res.stderr or mux_res.stdout}"
         )
 
     video_path = job_dir / args.output
-    slide_hashes = {
-        s.image_filename: _sha256_file(job_dir / s.image_filename)
-        for s in slides
-    }
     manifest = {
         "episode_id": episode_id,
         "mode": "storyboard",
+        "fps": args.fps,
         "captions_burned_in": args.burn_captions,
         "video_mp4": str(video_path),
         "video_sha256": _sha256_file(video_path),
         "audio_sha256": _sha256_file(audio_path),
         "captions_sha256": _sha256_file(srt_path),
         "slides": slide_hashes,
+        "segment_frame_counts": frame_counts,
         "segment_durations_seconds": [round(d, 3) for d in durations],
     }
     manifest_path = job_dir / "storyboard_manifest.json"

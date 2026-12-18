@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -139,7 +140,10 @@ def _render_flash_slide(out_path: Path, title: str) -> None:
         facecolor=PANEL, edgecolor=BORDER, linewidth=2.0,
     )
     ax.add_patch(sub)
-    ax.text(6.0, 1.27, "Silicon Substrate  |  Source  <--->  Drain", color=MUTED, fontsize=16, ha="center")
+    ax.text(
+        6.0, 1.27, "Silicon Substrate  |  Source  <--->  Drain",
+        color=MUTED, fontsize=16, ha="center",
+    )
 
     ax.annotate(
         "", xy=(6.0, 3.02), xytext=(6.0, 1.82),
@@ -234,44 +238,55 @@ def write_storyboard_input(req: EpisodePreflightRequest, job_dir: Path) -> Path:
     return input_path
 
 
-def build_concat_demuxer_content(slides: list[StoryboardSlide]) -> str:
-    if not slides:
-        raise ValueError("At least one storyboard slide is required.")
+def compute_segment_frame_counts(durations: list[float], fps: int = 24) -> list[int]:
+    if not durations:
+        raise ValueError("At least one segment duration is required.")
+    if fps < 1 or fps > 60:
+        raise ValueError("fps must be between 1 and 60.")
 
-    lines: list[str] = []
-    for slide in slides:
-        safe_img = validate_work_filename(slide.image_filename)
-        if slide.duration_seconds <= 0:
-            raise ValueError(f"Slide '{slide.segment_id}' duration must be positive.")
-        lines.append(f"file '/work/{safe_img}'")
-        lines.append(f"duration {slide.duration_seconds:.3f}")
+    counts: list[int] = []
+    elapsed = 0.0
+    emitted_frames = 0
+    for idx, dur in enumerate(durations):
+        if dur <= 0:
+            raise ValueError("All segment durations must be positive.")
+        elapsed += dur
+        is_last = idx == len(durations) - 1
+        target_total = math.ceil(elapsed * fps) if is_last else round(elapsed * fps)
+        frame_count = max(1, target_total - emitted_frames)
+        counts.append(frame_count)
+        emitted_frames += frame_count
+    return counts
 
-    # Repeat final file entry without trailing duration so FFmpeg holds the last frame cleanly.
-    last_img = validate_work_filename(slides[-1].image_filename)
-    lines.append(f"file '/work/{last_img}'")
+
+def build_segment_concat_content(segment_filenames: list[str]) -> str:
+    if not segment_filenames:
+        raise ValueError("At least one rendered video segment is required.")
+    lines = [f"file '/work/{validate_work_filename(name)}'" for name in segment_filenames]
     return "\n".join(lines) + "\n"
 
 
-def build_ffmpeg_storyboard_args(
+def build_ffmpeg_segment_args(
     *,
-    concat_filename: str,
-    audio_filename: str,
+    image_filename: str,
     output_filename: str,
+    frame_count: int,
     srt_filename: str | None = None,
     burn_captions: bool = False,
     fps: int = 24,
 ) -> list[str]:
+    if frame_count < 1:
+        raise ValueError("frame_count must be at least 1.")
     if fps < 1 or fps > 60:
         raise ValueError("fps must be between 1 and 60.")
 
-    safe_concat = validate_work_filename(concat_filename)
-    safe_audio = validate_work_filename(audio_filename)
+    safe_img = validate_work_filename(image_filename)
     safe_out = validate_work_filename(output_filename)
 
     vf_parts = [
-        f"fps={fps}",
         "scale=1920:1080:force_original_aspect_ratio=decrease",
         "pad=1920:1080:(ow-iw)/2:(oh-ih)/2",
+        "setsar=1",
         "format=yuv420p",
     ]
     if burn_captions:
@@ -283,6 +298,74 @@ def build_ffmpeg_storyboard_args(
     return [
         "ffmpeg",
         "-y",
+        "-threads",
+        "1",
+        "-filter_threads",
+        "1",
+        "-framerate",
+        str(fps),
+        "-loop",
+        "1",
+        "-i",
+        f"/work/{safe_img}",
+        "-frames:v",
+        str(frame_count),
+        "-vf",
+        ",".join(vf_parts),
+        "-c:v",
+        "libx264",
+        "-profile:v",
+        "main",
+        "-level:v",
+        "4.0",
+        "-preset",
+        "veryfast",
+        "-tune",
+        "stillimage",
+        "-g",
+        str(fps * 2),
+        "-keyint_min",
+        str(fps),
+        "-sc_threshold",
+        "0",
+        "-bf",
+        "0",
+        "-threads",
+        "1",
+        "-x264-params",
+        "rc-lookahead=10:ref=1:mbtree=0",
+        "-pix_fmt",
+        "yuv420p",
+        "-color_range",
+        "tv",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-video_track_timescale",
+        str(fps * 512),
+        "-an",
+        f"/work/{safe_out}",
+    ]
+
+
+def build_ffmpeg_mux_args(
+    *,
+    concat_filename: str,
+    audio_filename: str,
+    output_filename: str,
+) -> list[str]:
+    safe_concat = validate_work_filename(concat_filename)
+    safe_audio = validate_work_filename(audio_filename)
+    safe_out = validate_work_filename(output_filename)
+
+    return [
+        "ffmpeg",
+        "-y",
+        "-threads",
+        "1",
         "-f",
         "concat",
         "-safe",
@@ -291,22 +374,18 @@ def build_ffmpeg_storyboard_args(
         f"/work/{safe_concat}",
         "-i",
         f"/work/{safe_audio}",
-        "-vf",
-        ",".join(vf_parts),
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
         "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-tune",
-        "stillimage",
-        "-threads",
-        "1",
-        "-x264-params",
-        "rc-lookahead=10:ref=1:bframes=2:mbtree=0",
-        "-pix_fmt",
-        "yuv420p",
+        "copy",
         "-c:a",
         "aac",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
         "-b:a",
         "128k",
         "-movflags",

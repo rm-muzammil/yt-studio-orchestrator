@@ -4,57 +4,68 @@ from pathlib import Path
 import pytest
 
 from yt_studio.media.storyboard import (
-    StoryboardSlide,
-    build_concat_demuxer_content,
-    build_ffmpeg_storyboard_args,
+    build_ffmpeg_mux_args,
+    build_ffmpeg_segment_args,
+    build_segment_concat_content,
+    compute_segment_frame_counts,
     write_storyboard_input,
 )
 from yt_studio.schemas import EpisodePreflightRequest
 
 
-def test_concat_demuxer_repeats_final_slide_and_blocks_bad_paths() -> None:
-    slides = [
-        StoryboardSlide("hook", "slide_001.png", 12.8),
-        StoryboardSlide("wave", "slide_002.png", 14.4),
-        StoryboardSlide("flash", "slide_003.png", 14.4),
+def test_frame_counts_and_segment_concat_guards() -> None:
+    counts = compute_segment_frame_counts([12.8, 14.0, 14.8], fps=24)
+    assert counts == [307, 336, 356]
+    assert sum(counts) / 24.0 >= 41.6
+
+    out = build_segment_concat_content(["seg_001.mp4", "seg_002.mp4", "seg_003.mp4"])
+    assert out.strip().splitlines() == [
+        "file '/work/seg_001.mp4'",
+        "file '/work/seg_002.mp4'",
+        "file '/work/seg_003.mp4'",
     ]
-    out = build_concat_demuxer_content(slides)
-    lines = out.strip().splitlines()
-    assert lines[0] == "file '/work/slide_001.png'"
-    assert lines[1] == "duration 12.800"
-    assert lines[-1] == "file '/work/slide_003.png'"
-    assert lines.count("file '/work/slide_003.png'") == 2
 
     with pytest.raises(ValueError, match="At least one"):
-        build_concat_demuxer_content([])
+        compute_segment_frame_counts([])
 
     with pytest.raises(ValueError, match="positive"):
-        build_concat_demuxer_content([StoryboardSlide("bad", "slide_001.png", 0.0)])
+        compute_segment_frame_counts([0.0])
 
     with pytest.raises(ValueError, match="Unsafe media filename"):
-        build_concat_demuxer_content([StoryboardSlide("bad", "../escape.png", 5.0)])
+        build_segment_concat_content(["../escape.mp4"])
 
 
-def test_ffmpeg_storyboard_args_places_fps_before_subtitles() -> None:
-    args = build_ffmpeg_storyboard_args(
-        concat_filename="slides.txt",
-        audio_filename="narration.wav",
-        output_filename="episode_storyboard_en.mp4",
-        srt_filename="captions_en.srt",
+def test_segment_encode_and_stream_copy_mux_args() -> None:
+    seg_args = build_ffmpeg_segment_args(
+        image_filename="slide_001.png",
+        output_filename="seg_001.mp4",
+        frame_count=307,
+        srt_filename="seg_001.srt",
         burn_captions=True,
         fps=24,
     )
-    assert "-f" in args and "concat" in args
-    assert "veryfast" in args and "rc-lookahead=10:ref=1:bframes=2:mbtree=0" in args
-    vf_entry = next(arg for arg in args if arg.startswith("fps=24,"))
-    assert "fps=24," in vf_entry
-    assert vf_entry.index("fps=24") < vf_entry.index("subtitles=/work/captions_en.srt")
+    assert "-loop" in seg_args and "-frames:v" in seg_args and "307" in seg_args
+    assert "-bf" in seg_args and "0" in seg_args
+    assert "-video_track_timescale" in seg_args and "12288" in seg_args
+    assert "-an" in seg_args
+    vf_entry = next(arg for arg in seg_args if "format=yuv420p" in arg)
+    assert vf_entry.index("format=yuv420p") < vf_entry.index("subtitles=/work/seg_001.srt")
+
+    mux_args = build_ffmpeg_mux_args(
+        concat_filename="segments.txt",
+        audio_filename="narration.wav",
+        output_filename="episode_storyboard_en.mp4",
+    )
+    assert "-c:v" in mux_args and "copy" in mux_args
+    assert "-ar" in mux_args and "48000" in mux_args
+    assert "-ac" in mux_args and "2" in mux_args
+    assert "+faststart" in mux_args
 
     with pytest.raises(ValueError, match="srt_filename is required"):
-        build_ffmpeg_storyboard_args(
-            concat_filename="slides.txt",
-            audio_filename="narration.wav",
-            output_filename="out.mp4",
+        build_ffmpeg_segment_args(
+            image_filename="slide_001.png",
+            output_filename="seg_001.mp4",
+            frame_count=24,
             burn_captions=True,
         )
 

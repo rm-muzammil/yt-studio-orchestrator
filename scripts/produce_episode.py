@@ -76,7 +76,7 @@ def _render_assets(episode_id: str, container_user: str) -> dict[str, str]:
         container_user=container_user,
     )
     if png_res.exit_code != 0:
-        raise RuntimeError(f"Diagram render failed:\n{png_res.stderr}")
+        raise RuntimeError(f"Diagram render failed:\n{png_res.stderr or png_res.stdout}")
 
     # 2. Mux silent 10s 1080p MP4 preview using ffmpeg in a second sequential run
     mp4_res = run_media_render(
@@ -111,7 +111,7 @@ def _render_assets(episode_id: str, container_user: str) -> dict[str, str]:
         container_user=container_user,
     )
     if mp4_res.exit_code != 0:
-        raise RuntimeError(f"FFmpeg mux failed:\n{mp4_res.stderr}")
+        raise RuntimeError(f"FFmpeg mux failed:\n{mp4_res.stderr or mp4_res.stdout}")
 
     return {
         "diagram_png": str(job_dir / "barrier_diagram.png"),

@@ -76,8 +76,10 @@ def build_studio_handoff_markdown(
         f"# YouTube Studio Pre-Publish Handoff — {req.episode.episode_id}",
         "",
         f"- **Title:** {req.episode.title}",
-        f"- **Format:** `{req.episode.format_type.value}`"
-        f" ({req.episode.estimated_duration_seconds}s target)",
+        (
+            f"- **Format:** `{req.episode.format_type.value}` "
+            f"({req.episode.estimated_duration_seconds}s target)"
+        ),
         f"- **Primary Language:** `{req.episode.primary_language}`",
         f"- **Multi-Language Audio Targets:** `{dub_targets}`",
         f"- **Altered / Synthetic Media Disclosure:** **{disclosure}**",

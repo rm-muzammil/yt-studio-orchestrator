@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 import wave
 from pathlib import Path
 from typing import Any
@@ -30,21 +31,137 @@ def format_srt_timestamp(seconds: float) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{ms:03d}"
 
 
-def _chunk_words(words: list[str], max_chars: int = 84) -> list[list[str]]:
+_SENTENCE_END_RE = re.compile(r"[.!?][\"')\]]*$")
+_ABBREVIATIONS = frozenset({"dr.", "e.g.", "etc.", "i.e.", "mr.", "mrs.", "ms.", "st.", "vs."})
+_SOFT_BREAK_BEFORE = frozenset(
+    {
+        "and",
+        "because",
+        "but",
+        "for",
+        "from",
+        "if",
+        "inside",
+        "into",
+        "or",
+        "so",
+        "that",
+        "then",
+        "through",
+        "when",
+        "where",
+        "which",
+        "while",
+        "with",
+        "without",
+        "yet",
+    }
+)
+_NO_TRAILING_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "at",
+        "by",
+        "for",
+        "from",
+        "in",
+        "into",
+        "is",
+        "its",
+        "of",
+        "on",
+        "or",
+        "our",
+        "the",
+        "their",
+        "to",
+        "was",
+        "were",
+        "with",
+        "your",
+    }
+)
+
+
+def _is_sentence_end(word: str) -> bool:
+    return word.lower() not in _ABBREVIATIONS and bool(_SENTENCE_END_RE.search(word))
+
+
+def _is_clause_end(word: str) -> bool:
+    return word.rstrip("\"'").endswith((",", ";", ":", "\u2014", "\u2013"))
+
+
+def _split_long_sentence(sentence: list[str], max_chars: int) -> list[list[str]]:
     chunks: list[list[str]] = []
+    remaining = sentence
+    min_left = max(1, int(max_chars * 0.4))
+
+    while remaining:
+        if len(" ".join(remaining)) <= max_chars:
+            chunks.append(remaining)
+            break
+
+        limit = 1
+        for idx in range(1, len(remaining)):
+            if len(" ".join(remaining[:idx])) <= max_chars:
+                limit = idx
+            else:
+                break
+
+        split_idx: int | None = None
+        if limit > 1:
+            for idx in range(limit, 0, -1):
+                if (
+                    len(" ".join(remaining[:idx])) >= min_left
+                    and _is_clause_end(remaining[idx - 1])
+                ):
+                    split_idx = idx
+                    break
+            if split_idx is None:
+                for idx in range(limit, 0, -1):
+                    prev_word = remaining[idx - 1].lower().strip("\"'")
+                    curr_word = remaining[idx].lower().strip("\"'()")
+                    if (
+                        len(" ".join(remaining[:idx])) >= min_left
+                        and curr_word in _SOFT_BREAK_BEFORE
+                        and prev_word not in _NO_TRAILING_WORDS
+                    ):
+                        split_idx = idx
+                        break
+            if split_idx is None:
+                for idx in range(limit, 0, -1):
+                    prev_word = remaining[idx - 1].lower().strip("\"'")
+                    if (
+                        len(" ".join(remaining[:idx])) >= min_left
+                        and prev_word not in _NO_TRAILING_WORDS
+                    ):
+                        split_idx = idx
+                        break
+
+        chosen = split_idx if split_idx is not None else limit
+        chunks.append(remaining[:chosen])
+        remaining = remaining[chosen:]
+
+    return chunks
+
+
+def _chunk_words(words: list[str], max_chars: int = 84) -> list[list[str]]:
+    sentences: list[list[str]] = []
     current: list[str] = []
-    current_len = 0
     for word in words:
-        added = len(word) if not current else len(word) + 1
-        if current and current_len + added > max_chars:
-            chunks.append(current)
-            current = [word]
-            current_len = len(word)
-        else:
-            current.append(word)
-            current_len += added
+        current.append(word)
+        if _is_sentence_end(word):
+            sentences.append(current)
+            current = []
     if current:
-        chunks.append(current)
+        sentences.append(current)
+
+    chunks: list[list[str]] = []
+    for sentence in sentences:
+        chunks.extend(_split_long_sentence(sentence, max_chars))
     return chunks
 
 
@@ -52,15 +169,33 @@ def _wrap_two_lines(words: list[str], line_chars: int = 42) -> str:
     full = " ".join(words)
     if len(full) <= line_chars or len(words) < 2:
         return full
+
     midpoint = len(full) / 2.0
     best_split = 1
-    best_dist = float("inf")
+    best_score = float("inf")
     for idx in range(1, len(words)):
-        left_len = len(" ".join(words[:idx]))
-        dist = abs(left_len - midpoint)
-        if dist < best_dist:
-            best_dist = dist
+        left = " ".join(words[:idx])
+        right = " ".join(words[idx:])
+        fits_penalty = 0.0 if len(left) <= line_chars and len(right) <= line_chars else 1000.0
+        dist = abs(len(left) - midpoint)
+
+        prev_raw = words[idx - 1]
+        prev_word = prev_raw.lower().strip("\"'")
+        curr_word = words[idx].lower().strip("\"'()")
+
+        adjust = 0.0
+        if _is_sentence_end(prev_raw) or _is_clause_end(prev_raw):
+            adjust -= 10.0
+        elif curr_word in _SOFT_BREAK_BEFORE:
+            adjust -= 4.0
+        if prev_word in _NO_TRAILING_WORDS:
+            adjust += 12.0
+
+        score = fits_penalty + dist + adjust
+        if score < best_score:
+            best_score = score
             best_split = idx
+
     return " ".join(words[:best_split]) + "\n" + " ".join(words[best_split:])
 
 

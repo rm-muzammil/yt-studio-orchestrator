@@ -15,16 +15,51 @@ from yt_studio.media.sandbox_runner import validate_job_dir
 from yt_studio.schemas import EpisodePreflightRequest
 
 
-def _load_artifacts(manifest_path: Path) -> dict[str, str]:
+def _load_manifest_data(manifest_path: Path) -> tuple[dict[str, str], list[float] | None]:
     if not manifest_path.is_file():
-        return {}
+        return {}, None
     raw: object = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
-        return {}
+        return {}, None
+
+    # Legacy single-diagram manifest.json format
     items = raw.get("artifacts")
-    if not isinstance(items, dict):
-        return {}
-    return {str(k): str(v) for k, v in items.items()}
+    if isinstance(items, dict):
+        return {str(k): str(v) for k, v in items.items()}, None
+
+    # Storyboard manifest format (storyboard_manifest.json)
+    artifacts: dict[str, str] = {}
+    for key in (
+        "mode",
+        "fps",
+        "captions_burned_in",
+        "video_mp4",
+        "video_sha256",
+        "audio_sha256",
+        "captions_sha256",
+    ):
+        val = raw.get(key)
+        if val is not None:
+            artifacts[key] = str(val).lower() if isinstance(val, bool) else str(val)
+
+    slides = raw.get("slides")
+    if isinstance(slides, dict):
+        for name, digest in slides.items():
+            artifacts[str(name)] = str(digest)
+
+    durations: list[float] | None = None
+    raw_durs = raw.get("segment_durations_seconds")
+    if (
+        isinstance(raw_durs, list)
+        and raw_durs
+        and all(
+            isinstance(d, int | float) and not isinstance(d, bool) and d > 0
+            for d in raw_durs
+        )
+    ):
+        durations = [float(d) for d in raw_durs]
+
+    return artifacts, durations
 
 
 def _load_localized_lines(path: Path) -> list[str]:
@@ -42,6 +77,7 @@ def main() -> None:
     parser.add_argument("episode_json", type=Path)
     parser.add_argument("--localized-json", type=Path, default=None)
     parser.add_argument("--localized-lang", default="ur")
+    parser.add_argument("--manifest", type=Path, default=None)
     parser.add_argument("--approval-id", default=None)
     parser.add_argument("--audit-head-hash", default=None)
     args = parser.parse_args()
@@ -51,12 +87,25 @@ def main() -> None:
     job_dir = validate_job_dir(req.episode.episode_id, settings.media_jobs_root)
     job_dir.mkdir(parents=True, exist_ok=True)
 
-    artifacts = _load_artifacts(job_dir / "manifest.json")
+    if args.manifest is not None:
+        manifest_path = args.manifest
+        if not manifest_path.is_file():
+            raise FileNotFoundError(f"Manifest file not found: {manifest_path}")
+    else:
+        storyboard_manifest = job_dir / "storyboard_manifest.json"
+        manifest_path = (
+            storyboard_manifest if storyboard_manifest.is_file() else job_dir / "manifest.json"
+        )
+
+    artifacts, manifest_durations = _load_manifest_data(manifest_path)
     localized_srt_name: str | None = None
 
     if args.localized_json is not None:
         translated = _load_localized_lines(args.localized_json)
-        durations = [estimate_segment_seconds(seg.text) for seg in req.draft.segments]
+        if manifest_durations is not None and len(manifest_durations) == len(req.draft.segments):
+            durations = manifest_durations
+        else:
+            durations = [estimate_segment_seconds(seg.text) for seg in req.draft.segments]
         srt_text = build_aligned_localized_srt(req.draft.segments, durations, translated)
         localized_srt_name = f"captions_{args.localized_lang}.srt"
         (job_dir / localized_srt_name).write_text(srt_text, encoding="utf-8")

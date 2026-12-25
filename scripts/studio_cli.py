@@ -131,7 +131,6 @@ def cmd_plan_script(args) -> None:
             '    {"id": "s04_proof", "role": "proof_history", "target_s": 68, "beat_ids": ["b09", "b10", "b11"]},\n'
             '    {"id": "s05_payoff", "role": "payoff_bridge", "target_s": 40, "beat_ids": ["b12", "b13"]}\n'
             "  ],\n"
-            '  "narration_full": "continuous spoken script equal to the joined beat narrations",\n'
             '  "beats": [\n'
             '    {"id": "b01", "section_id": "s01_hook", "title": "SHORT TITLE", "subtitle": "short subtitle", '
             '"narration": "exact sentence(s) from narration_full", '
@@ -154,7 +153,7 @@ def cmd_plan_script(args) -> None:
         )
         req_keys = (
             "title_ideas", "hook", "hook_meta", "sections",
-            "narration_full", "beats", "shorts_cuts", "description", "tags",
+            "beats", "shorts_cuts", "description", "tags",
         )
         user_prompt = (
             f"Write a {dur}-second ({round(dur / 60, 1)}-minute) 16:9 science explainer about: {args.topic}\n"
@@ -166,7 +165,7 @@ def cmd_plan_script(args) -> None:
             f"CRITICAL SHORTS RULE: Include 1-2 `shorts_cuts[]` recipes. Each Short's combined words "
             f"(`hook_override` + reused beats + `loop_tail`) MUST stay between {short_profile['word_range'][0]} "
             f"and {short_profile['word_range'][1]} words so it lands cleanly under 60 seconds.\n"
-            "Make `narration_full` equal the clean joined beat narrations in order."
+            "Return ALL top-level keys (do NOT nest beats inside sections)."
         )
     else:
         schema_block = (
@@ -183,7 +182,6 @@ def cmd_plan_script(args) -> None:
             '    {"id": "s02_mech", "role": "mechanism", "target_s": 32, "beat_ids": ["b02", "b03", "b04", "b05"]},\n'
             '    {"id": "s03_loop", "role": "payoff_bridge", "target_s": 12, "beat_ids": ["b06"]}\n'
             "  ],\n"
-            '  "narration_full": "continuous spoken script equal to joined beat narrations",\n'
             '  "beats": [\n'
             '    {"id": "b01", "section_id": "s01_hook", "title": "SHORT TITLE", "subtitle": "short subtitle", '
             '"narration": "exact sentence(s)", '
@@ -195,7 +193,7 @@ def cmd_plan_script(args) -> None:
             '  "tags": ["tag1", "tag2", "tag3"]\n'
             "}"
         )
-        req_keys = ("title_ideas", "hook", "hook_meta", "sections", "narration_full", "beats", "description", "tags")
+        req_keys = ("title_ideas", "hook", "hook_meta", "sections", "beats", "description", "tags")
         user_prompt = (
             f"Write a {dur}-second 9:16 vertical Short about: {args.topic}\n"
             f"WORD COUNT: strictly between {min_w} and {max_w} spoken words (target ~{target_w} words) across 6-8 beats.\n"
@@ -244,11 +242,12 @@ def cmd_plan_script(args) -> None:
     else:
         plan_doc["format"] = "short"
 
-    # Keep narration_full populated if the model left it blank
-    if not str(plan_doc.get("narration_full", "")).strip():
-        plan_doc["narration_full"] = " ".join(
-            str(b.get("narration", "")).strip() for b in (plan_doc.get("beats") or [])
-        ).strip()
+    # Always derive narration_full from beats so narration and beats never drift
+    joined = " ".join(
+        str(b.get("narration", "")).strip() for b in (plan_doc.get("beats") or [])
+    ).strip()
+    if joined:
+        plan_doc["narration_full"] = joined
 
     job_dir.mkdir(parents=True, exist_ok=True)
     plan_path = job_dir / "script_plan.json"

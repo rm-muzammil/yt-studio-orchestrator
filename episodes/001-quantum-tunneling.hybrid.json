@@ -1,0 +1,138 @@
+{
+  "manim_video_rel": "manim_build/videos/flash_tunneling/1080p24/QuantumTunnelingFlash.mp4",
+  "voice_wav_rel": "voice_en_v4_aiden.wav",
+  "captions_ass_rel": "captions_en_v4_karaoke.ass",
+  "music_wav": "music/ilm_decode_bed_v1.wav",
+  "output_rel": "episode_master_v8_aiden.mp4",
+  "broll_scale": 0.8,
+  "grain": 3,
+  "loudnorm_i": -12.3,
+  "broll": [
+    {
+      "file": "b01_tennis_wall.mp4",
+      "start": 0.0,
+      "end": 1.88,
+      "offset": 0.0,
+      "fade_in": 0.0,
+      "fade_out": 0.24,
+      "brightness": 0.03,
+      "contrast": 1.07,
+      "saturation": 0.9,
+      "gamma": 1.12,
+      "zoom_from": 1.0,
+      "zoom_to": 1.08
+    },
+    {
+      "file": "b03_phone_photos.mp4",
+      "start": 6.0,
+      "end": 8.58,
+      "offset": 0.0,
+      "fade_in": 0.22,
+      "fade_out": 0.24,
+      "brightness": 0.0,
+      "contrast": 1.05,
+      "saturation": 0.88,
+      "gamma": 1.04,
+      "zoom_from": 1.07,
+      "zoom_to": 1.0
+    },
+    {
+      "file": "b09_chip_macro.mp4",
+      "start": 24.5,
+      "end": 26.75,
+      "offset": 0.0,
+      "fade_in": 0.22,
+      "fade_out": 0.24,
+      "brightness": 0.02,
+      "contrast": 1.08,
+      "saturation": 0.94,
+      "gamma": 1.08,
+      "zoom_from": 1.0,
+      "zoom_to": 1.08
+    }
+  ],
+  "mute_windows": [
+    {
+      "start": 4.82,
+      "end": 5.18,
+      "ramp": 0.05,
+      "floor": 0.02
+    },
+    {
+      "start": 22.38,
+      "end": 22.64,
+      "ramp": 0.04,
+      "floor": 0.0
+    },
+    {
+      "start": 30.48,
+      "end": 30.8,
+      "ramp": 0.05,
+      "floor": 0.02
+    }
+  ],
+  "sfx": [
+    {
+      "file": "sfx/riser_hook.wav",
+      "at": 1.82,
+      "vol": 0.28
+    },
+    {
+      "file": "sfx/impact_sub.wav",
+      "at": 2.96,
+      "vol": 0.36,
+      "punch": true
+    },
+    {
+      "file": "sfx/whoosh_soft.wav",
+      "at": 5.95,
+      "vol": 0.24
+    },
+    {
+      "file": "sfx/whoosh_soft.wav",
+      "at": 8.56,
+      "vol": 0.22
+    },
+    {
+      "file": "sfx/pop_reveal.wav",
+      "at": 14.32,
+      "vol": 0.26
+    },
+    {
+      "file": "sfx/pop_reveal.wav",
+      "at": 22.64,
+      "vol": 0.28
+    },
+    {
+      "file": "sfx/whoosh_soft.wav",
+      "at": 24.43,
+      "vol": 0.26
+    },
+    {
+      "file": "sfx/impact_sub.wav",
+      "at": 30.82,
+      "vol": 0.32,
+      "punch": true
+    },
+    {
+      "file": "sfx/pop_reveal.wav",
+      "at": 35.42,
+      "vol": 0.25
+    },
+    {
+      "file": "sfx/chime_resolve.wav",
+      "at": -2.0,
+      "vol": 0.28
+    }
+  ],
+  "intensity": {
+    "base_bed": 0.17,
+    "hook_boost": 0.19,
+    "hook_end": 5.95,
+    "mid_boost": 0.11,
+    "mid_start": 24.4,
+    "mid_end": 30.85,
+    "outro_boost": 0.17,
+    "hook_voice_boost_lin": 0.19
+  }
+}

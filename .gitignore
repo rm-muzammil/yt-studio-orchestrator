@@ -8,3 +8,14 @@ __pycache__/
 .coverage
 .env
 media-jobs/
+**/oauth_token.json
+*.db
+*.db-wal
+*.db-shm
+.venv-manim/
+_backups/
+config/google_client_secret.json
+channels/*/client_secret.json
+channels/*/oauth_token.json
+*client_secret*.json
+*oauth_token*.json

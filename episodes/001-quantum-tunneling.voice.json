@@ -1,0 +1,66 @@
+{
+  "output_wav": "voice_en_v3.wav",
+  "output_srt": "captions_en.srt",
+  "beats": [
+    {
+      "id": "b01",
+      "style": "intrigued, crisp pace, clear articulation",
+      "text": "Imagine throwing a tennis ball against a concrete wall."
+    },
+    {
+      "id": "b02",
+      "style": "smooth flow then brief pause and genuine disbelief on final question, no hesitation",
+      "text": "Now watch it pass straight through. Wait, how?"
+    },
+    {
+      "id": "b03",
+      "style": "warm, conversational reveal",
+      "text": "Yet the memory chip inside your phone holds your photos."
+    },
+    {
+      "id": "b04",
+      "style": "sharp, energetic pivot",
+      "text": "Real electrons break that exact rule."
+    },
+    {
+      "id": "b05",
+      "style": "calm, clear science explainer",
+      "text": "At the atomic scale, an electron isn't just a tiny solid marble."
+    },
+    {
+      "id": "b06",
+      "style": "smooth, curious tone",
+      "text": "It spreads out like ripples of probability."
+    },
+    {
+      "id": "b07",
+      "style": "measured, building tension",
+      "text": "Inside a thin insulator, the wave drops steeply."
+    },
+    {
+      "id": "b08",
+      "style": "crisp punchy emphasis on not zero, clean finish",
+      "text": "Not zero. It leaks through."
+    },
+    {
+      "id": "b09",
+      "style": "clear technical storytelling, steady pace",
+      "text": "Inside NAND flash storage, engineers use that faint leak across thin SiO\u2082."
+    },
+    {
+      "id": "b10",
+      "style": "punchy, confident energy",
+      "text": "A brief pulse of +20V pushes electrons past that gap."
+    },
+    {
+      "id": "b11",
+      "style": "calm, satisfied payoff, natural even stress on years",
+      "text": "With zero power, trapped charges hold binary ones and zeros for years."
+    },
+    {
+      "id": "b12",
+      "style": "silent brand card",
+      "text": ""
+    }
+  ]
+}

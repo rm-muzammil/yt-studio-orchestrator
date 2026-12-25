@@ -1,0 +1,46 @@
+providers:
+  openrouter:
+    base_url: "https://openrouter.ai/api/v1"
+    api_key_env: "OPENROUTER_API_KEY"
+    supports_json_mode: true
+    extra_headers:
+      HTTP-Referer: "https://github.com/rm-muzammil/yt-studio-orchestrator"
+      X-Title: "yt-studio-orchestrator"
+
+  gemini:
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+    api_key_env: "GEMINI_API_KEY"
+    supports_json_mode: true
+    extra_headers: {}
+
+  groq:
+    base_url: "https://api.groq.com/openai/v1"
+    api_key_env: "GROQ_API_KEY"
+    supports_json_mode: true
+    extra_headers: {}
+
+roles:
+  research_scoring:
+    - { provider: groq,       model: "${GROQ_MODEL}" }
+    - { provider: openrouter, model: "${OPENROUTER_FAST_MODEL}" }
+    - { provider: gemini,     model: "${GEMINI_MODEL}" }
+
+  script_writer:
+    - { provider: groq,       model: "${GROQ_MODEL}" }
+    - { provider: gemini,     model: "${GEMINI_MODEL}" }
+    - { provider: openrouter, model: "${OPENROUTER_STRONG_MODEL}" }
+
+  fact_and_qa_critic:
+    - { provider: groq,       model: "${GROQ_MODEL}" }
+    - { provider: openrouter, model: "${OPENROUTER_STRONG_MODEL}" }
+    - { provider: gemini,     model: "${GEMINI_MODEL}" }
+
+  seo_and_titles:
+    - { provider: groq,       model: "${GROQ_MODEL}" }
+    - { provider: openrouter, model: "${OPENROUTER_FAST_MODEL}" }
+    - { provider: gemini,     model: "${GEMINI_MODEL}" }
+
+  analytics_advisor:
+    - { provider: groq,       model: "${GROQ_MODEL}" }
+    - { provider: gemini,     model: "${GEMINI_MODEL}" }
+    - { provider: openrouter, model: "${OPENROUTER_STRONG_MODEL}" }

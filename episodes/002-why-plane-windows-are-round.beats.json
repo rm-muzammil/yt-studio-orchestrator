@@ -1,0 +1,103 @@
+{
+  "episode_id": "002-why-plane-windows-are-round",
+  "total_duration": 54.76,
+  "fps": 24,
+  "theme": {
+    "bg": "#070B14",
+    "surface": "#0F172A",
+    "grid": "#1E293B",
+    "text": "#F8FAFC",
+    "muted": "#CBD5E1",
+    "cyan": "#38BDF8",
+    "amber": "#F59E0B",
+    "green": "#22C55E",
+    "red": "#F87171",
+    "yellow": "#FDE047"
+  },
+  "beats": [
+    {
+      "id": "b01",
+      "start": 0.0,
+      "end": 7.0,
+      "title": "LESS THAN A SODA CAN",
+      "subtitle": "Lower Pressure Over a Tray-Sized Window"
+    },
+    {
+      "id": "b02",
+      "start": 7.0,
+      "end": 11.82,
+      "title": "THE PARADOX",
+      "subtitle": "The Flaw Wasn't the Glass"
+    },
+    {
+      "id": "b03",
+      "start": 11.82,
+      "end": 12.8,
+      "title": "IT WAS THE CORNER",
+      "subtitle": "Sharp 90° Inside Geometry"
+    },
+    {
+      "id": "b04",
+      "start": 12.8,
+      "end": 17.82,
+      "title": "PRESSURIZED CABIN",
+      "subtitle": "Fuselage Skin Constantly Balloons Outward"
+    },
+    {
+      "id": "b05",
+      "start": 17.82,
+      "end": 24.76,
+      "title": "STRESS CONCENTRATION",
+      "subtitle": "Force Piles Up at Sharp Corners"
+    },
+    {
+      "id": "b06",
+      "start": 24.76,
+      "end": 28.3,
+      "title": "1954: COMET BREAKUPS",
+      "subtitle": "Two Early de Havilland Jets Lost"
+    },
+    {
+      "id": "b07",
+      "start": 28.3,
+      "end": 35.45,
+      "title": "ROOF HATCH CORNER",
+      "subtitle": "Fatal Crack at a Rectangular Cutout"
+    },
+    {
+      "id": "b08",
+      "start": 35.45,
+      "end": 39.48,
+      "title": "THE FIX",
+      "subtitle": "Reinforced Skin & Rounded Cutouts"
+    },
+    {
+      "id": "b09",
+      "start": 39.48,
+      "end": 43.62,
+      "title": "SMOOTH LOAD FLOW",
+      "subtitle": "No Sharp Peak to Tear Open"
+    },
+    {
+      "id": "b10",
+      "start": 43.62,
+      "end": 46.64,
+      "title": "SAME PRESSURE",
+      "subtitle": "Far Lower Corner Stress"
+    },
+    {
+      "id": "b11",
+      "start": 46.64,
+      "end": 52.76,
+      "title": "CORNER VS. CURVE",
+      "subtitle": "Villain vs. Hero"
+    },
+    {
+      "id": "b12",
+      "start": 52.76,
+      "end": 54.76,
+      "title": "ILM DECODE",
+      "subtitle": "Science, Decoded"
+    }
+  ]
+}

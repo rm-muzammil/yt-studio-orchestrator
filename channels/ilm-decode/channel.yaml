@@ -1,0 +1,54 @@
+slug: ilm-decode
+name: "Ilm Decode"
+niche: "science-explainers"
+audience: "curious viewers aged 16-35 interested in physics, tech, and myth-busting"
+language: "en"
+secondary_languages: ["ur"]
+made_for_kids: false
+renderer: "manim_explainer"
+target_duration_s: 60
+
+paths:
+  job_root: "/mnt/d/media-jobs/ilm-decode"
+  audio_library: "/mnt/d/media-jobs/_audio-library"
+  oauth_token: "channels/ilm-decode/oauth_token.json"
+
+video:
+  width: 1920
+  height: 1080
+  fps: 24
+  broll_scale: 0.80
+  grain: 3
+
+voice:
+  backend: "qwen3_custom"
+  speaker: "Aiden"
+  mode: "single_take"
+
+audio:
+  music_bed: "music/ilm_decode_bed_v1.wav"
+  loudnorm_i: -12.3
+
+captions:
+  mode: "highlight"
+  accent: "amber"
+  font: "Ubuntu Sans"
+
+theme:
+  bg: "#070B14"
+  surface: "#0F172A"
+  grid: "#1E293B"
+  text: "#F8FAFC"
+  muted: "#CBD5E1"
+  cyan: "#38BDF8"
+  amber: "#F59E0B"
+  green: "#22C55E"
+  red: "#F87171"
+  yellow: "#FDE047"
+
+style_rules:
+  - "Open with a concrete everyday analogy and a sharp paradox in the first 3 seconds."
+  - "Keep sentences punchy and natural for spoken single-take narration (no filler intros)."
+  - "Switch visual state every 3 to 5 seconds between real-world B-roll and clean diagrams."
+  - "Verify physics/engineering claims; never exaggerate numbers or invent citations."
+  - "End cleanly on a satisfying payoff tied back to the opening hook."

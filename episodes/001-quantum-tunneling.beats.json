@@ -1,0 +1,103 @@
+{
+  "episode_id": "001-quantum-tunneling",
+  "total_duration": 42.75,
+  "fps": 24,
+  "theme": {
+    "bg": "#070B14",
+    "surface": "#0F172A",
+    "grid": "#1E293B",
+    "text": "#F8FAFC",
+    "muted": "#CBD5E1",
+    "cyan": "#38BDF8",
+    "amber": "#F59E0B",
+    "green": "#22C55E",
+    "red": "#F87171",
+    "yellow": "#FDE047"
+  },
+  "beats": [
+    {
+      "id": "b01",
+      "start": 0.0,
+      "end": 2.96,
+      "title": "THE EVERYDAY RULE",
+      "subtitle": "Tennis Ball vs. Concrete Wall"
+    },
+    {
+      "id": "b02",
+      "start": 2.96,
+      "end": 5.95,
+      "title": "IMPOSSIBLE?",
+      "subtitle": "Walking Cleanly Out the Other Side"
+    },
+    {
+      "id": "b03",
+      "start": 5.95,
+      "end": 9.28,
+      "title": "INSIDE YOUR PHONE",
+      "subtitle": "Memory Chips Holding Your Photos"
+    },
+    {
+      "id": "b04",
+      "start": 9.28,
+      "end": 12.27,
+      "title": "AT THE QUANTUM SCALE",
+      "subtitle": "Electrons Break That Exact Rule"
+    },
+    {
+      "id": "b05",
+      "start": 12.27,
+      "end": 16.52,
+      "title": "ATOMIC SCALE",
+      "subtitle": "Not Just a Tiny Solid Marble"
+    },
+    {
+      "id": "b06",
+      "start": 16.52,
+      "end": 19.06,
+      "title": "PROBABILITY RIPPLES",
+      "subtitle": "Spreading Out Like a Wave"
+    },
+    {
+      "id": "b07",
+      "start": 19.06,
+      "end": 22.55,
+      "title": "THIN INSULATING WALL",
+      "subtitle": "Amplitude Drops Off Sharply"
+    },
+    {
+      "id": "b08",
+      "start": 22.55,
+      "end": 24.43,
+      "title": "NOT ZERO!",
+      "subtitle": "A Faint Wave Leaks Out the Other Side"
+    },
+    {
+      "id": "b09",
+      "start": 24.43,
+      "end": 30.7,
+      "title": "NAND FLASH CELL",
+      "subtitle": "Using That Quantum Leak on Purpose"
+    },
+    {
+      "id": "b10",
+      "start": 30.7,
+      "end": 35.2,
+      "title": "VOLTAGE SPIKE (+20V)",
+      "subtitle": "Electrons Slip Past Ultra-Thin SiO\u2082"
+    },
+    {
+      "id": "b11",
+      "start": 35.2,
+      "end": 40.75,
+      "title": "SAVED FOR YEARS",
+      "subtitle": "1s and 0s With Zero Battery Power"
+    },
+    {
+      "id": "b12",
+      "start": 40.75,
+      "end": 42.75,
+      "title": "ILM DECODE",
+      "subtitle": "Science, Decoded"
+    }
+  ]
+}

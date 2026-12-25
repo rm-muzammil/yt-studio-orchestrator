@@ -8,7 +8,7 @@ language: "en"
 secondary_languages: ["ur"]
 made_for_kids: false
 renderer: "manim_explainer"
-target_duration_s: 60
+target_duration_s: 270
 
 paths:
   job_root: "/mnt/d/media-jobs/ilm-decode"
@@ -29,7 +29,7 @@ voice:
 
 audio:
   music_bed: "music/ilm_decode_bed_v1.wav"
-  loudnorm_i: -12.3
+  loudnorm_i: -13.6
 
 captions:
   mode: "highlight"
@@ -49,8 +49,41 @@ theme:
   yellow: "#FDE047"
 
 style_rules:
-  - "Open with a concrete everyday analogy and a sharp paradox in the first 3 seconds."
-  - "Keep sentences punchy and natural for spoken single-take narration (no filler intros)."
-  - "Switch visual state every 3 to 5 seconds between real-world B-roll and clean diagrams."
-  - "Verify physics/engineering claims; never exaggerate numbers or invent citations."
-  - "End cleanly on a satisfying payoff tied back to the opening hook."
+  - "Open 0-8s with high stakes, a paradox, or a vivid mystery plus a clear open loop (never a bare analogy or filler intro)."
+  - "Include a crisp why-watch promise inside the first 15 seconds so viewers know the payoff before setup begins."
+  - "Follow a 5-part arc for long-form (3-6 min): hook -> myth/setup -> mechanism -> real-world/historical proof -> payoff tied back to the hook."
+  - "Keep sentences punchy and natural for spoken TTS; switch visual_directive every 4-8 seconds between real-world B-roll and clean diagrams."
+  - "Verify every physics/engineering claim and number; never exaggerate or invent citations."
+  - "Carve 1-2 self-contained Shorts (under 60s) with their own hook_override and loop_tail that tease the full explainer."
+
+profiles:
+  long:
+    aspect: "16:9"
+    width: 1920
+    height: 1080
+    fps: 24
+    target_duration_s: 270
+    word_range: [480, 920]
+    broll_scale: 0.80
+    tts_mode: "sectioned"
+    captions:
+      mode: "highlight"
+      accent: "amber"
+      font: "Ubuntu Sans"
+      font_size: 52
+      margin_v: 68
+  short:
+    aspect: "9:16"
+    width: 1080
+    height: 1920
+    fps: 24
+    target_duration_s: 52
+    word_range: [115, 155]
+    broll_scale: 0.68
+    tts_mode: "single_take"
+    captions:
+      mode: "highlight"
+      accent: "amber"
+      font: "Ubuntu Sans"
+      font_size: 72
+      margin_v: 320

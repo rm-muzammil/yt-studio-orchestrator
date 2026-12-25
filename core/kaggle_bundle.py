@@ -4,7 +4,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from core.config import load_channel
+from core.config import get_profile, load_channel
 from core.critic import resolve_job_dir
 from core.llm_router import LLMRouter
 from core.packager import rethumb_episode
@@ -15,8 +15,9 @@ DEFAULT_NEG_PROMPT = (
     "blurry, muddy, low contrast, flat diagram, presentation slide, border, frame"
 )
 
-GEN_SCRIPT_TEMPLATE = r'''# Run on Kaggle GPU (T4) after attaching/uploading kaggle_manifest.json
-# Outputs: /kaggle/working/hero_art.png and /kaggle/working/hero_alt.png (1280x720)
+GEN_SCRIPT_TEMPLATE = r'''# Notebook B (SDXL Hero Art) — Run on Kaggle GPU (T4) in its OWN session.
+# Do NOT mix with qwen-tts in the same Kaggle session (diffusers vs huggingface-hub conflict).
+# Outputs: /kaggle/working/hero_art.png and /kaggle/working/hero_alt.png
 import json
 from pathlib import Path
 
@@ -34,7 +35,12 @@ if manifest_path is None:
     raise FileNotFoundError("kaggle_manifest.json not found in working dir or /kaggle/input")
 
 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-print(f"Loaded manifest: {manifest['channel']}:{manifest['episode']}")
+aspect = str(manifest.get("aspect", "16:9"))
+if aspect == "9:16":
+    gen_w, gen_h, out_w, out_h = 768, 1344, 1080, 1920
+else:
+    gen_w, gen_h, out_w, out_h = 1344, 768, 1280, 720
+print(f"Loaded manifest: {manifest['channel']}:{manifest['episode']} | aspect={aspect} ({out_w}x{out_h})")
 
 neg = manifest.get("negative_prompt", "")
 jobs = [
@@ -58,33 +64,290 @@ for fname, prompt, seed in jobs:
     img = pipe(
         prompt=prompt,
         negative_prompt=neg,
-        width=1344,
-        height=768,
+        width=gen_w,
+        height=gen_h,
         num_inference_steps=28,
         guidance_scale=7.0,
         generator=gen,
     ).images[0]
     out_path = out_dir / fname
-    img.resize((1280, 720), Image.Resampling.LANCZOS).save(out_path)
+    img.resize((out_w, out_h), Image.Resampling.LANCZOS).save(out_path)
     print(f"Saved {out_path} ({out_path.stat().st_size // 1024} KB)")
 '''
+
+VOICE_SCRIPT_TEMPLATE = r'''# Notebook A (Voice + Timestamps) — Run on Kaggle GPU (T4) in its OWN session.
+# First cell in Kaggle:
+#   !pip install -q "qwen-tts==0.1.1" "transformers==4.57.3" "accelerate==1.12.0" soundfile faster-whisper
+# Do NOT install/import diffusers in this session (huggingface-hub pin conflict).
+# Outputs: voice_en.wav, words_en.json, words_en_fixed.json, section_timings.json
+import inspect
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+import torch
+from faster_whisper import WhisperModel
+from qwen_tts import Qwen3TTSModel
+
+MANIFEST_CANDIDATES = [
+    Path("kaggle_manifest.json"),
+    Path("/kaggle/working/kaggle_manifest.json"),
+    *sorted(Path("/kaggle/input").glob("**/kaggle_manifest.json")),
+]
+manifest_path = next((p for p in MANIFEST_CANDIDATES if p.is_file()), None)
+if manifest_path is None:
+    raise FileNotFoundError("kaggle_manifest.json not found in working dir or /kaggle/input")
+
+manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+voice_cfg = manifest.get("voice") or {}
+speaker = str(voice_cfg.get("speaker", "Aiden"))
+tts_mode = str(manifest.get("tts_mode", "sectioned"))
+lang_raw = str(manifest.get("language", "en")).lower()
+language = "English" if lang_raw.startswith("en") else str(manifest.get("language", "English"))
+model_id = os.environ.get("QWEN_TTS_MODEL", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")
+whisper_model_name = os.environ.get("WHISPER_MODEL", "small")
+target_sr = 48000
+
+print(f"Manifest: {manifest['channel']}:{manifest['episode']} | mode={tts_mode} | speaker={speaker}")
+print(f"Loading TTS model: {model_id}")
+
+device = "cuda:0" if torch.cuda.is_available() else "cpu"
+dtype = torch.bfloat16 if torch.cuda.is_available() else torch.float32
+model = Qwen3TTSModel.from_pretrained(model_id, device_map=device, dtype=dtype)
+print("generate_custom_voice sig:", inspect.signature(model.generate_custom_voice))
+
+sections = manifest.get("sections") or []
+if tts_mode == "single_take" or not sections:
+    jobs = [{
+        "id": "full",
+        "role": "single_take",
+        "beat_ids": [b.get("id", "") for b in (manifest.get("beats") or [])],
+        "text": str(manifest.get("narration_full", "")).strip(),
+    }]
+else:
+    jobs = [s for s in sections if str(s.get("text", "")).strip()]
+
+if not jobs:
+    raise RuntimeError("No non-empty narration sections found in kaggle_manifest.json")
+
+INSTRUCT_BY_ROLE = {
+    "hook": "Clear, intriguing science storyteller with crisp energy and slight suspense.",
+    "setup_myth": "Conversational, clear explainer setting up a surprising contrast.",
+    "mechanism": "Calm, articulate science explainer with steady pacing and clear emphasis.",
+    "proof_history": "Grounded documentary storyteller, crisp pronunciation of dates and names.",
+    "payoff_bridge": "Satisfied, confident science explainer bringing the story full circle.",
+    "single_take": "Engaging, crisp science explainer with natural pacing and clear pauses.",
+}
+
+
+def to_mono_float(wav) -> np.ndarray:
+    arr = np.asarray(wav[0] if isinstance(wav, (list, tuple)) else wav, dtype=np.float32)
+    if arr.ndim > 1:
+        arr = arr.mean(axis=0 if arr.shape[0] < arr.shape[-1] else -1)
+    return arr.reshape(-1)
+
+
+def resample_linear(arr: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:
+    if sr_in == sr_out or len(arr) < 2:
+        return arr
+    new_len = int(round(len(arr) * (sr_out / sr_in)))
+    x_old = np.linspace(0.0, 1.0, len(arr))
+    x_new = np.linspace(0.0, 1.0, new_len)
+    return np.interp(x_new, x_old, arr).astype(np.float32)
+
+
+def trim_silence(arr: np.ndarray, sr: int, thresh: float = 0.008, pad_s: float = 0.04) -> np.ndarray:
+    idx = np.where(np.abs(arr) > thresh)[0]
+    if len(idx) == 0:
+        return arr
+    pad = int(sr * pad_s)
+    return arr[max(0, int(idx[0]) - pad): min(len(arr), int(idx[-1]) + pad)]
+
+
+chunks = []
+timings = []
+cursor_s = 0.0
+
+for i, job in enumerate(jobs):
+    role = str(job.get("role", "mechanism")).lower()
+    instruct = INSTRUCT_BY_ROLE.get(role, INSTRUCT_BY_ROLE["mechanism"])
+    print(f"Synthesizing [{i + 1}/{len(jobs)}] {job['id']} ({role}, {len(job['text'].split())} words)...")
+    wavs, sr = model.generate_custom_voice(
+        text=job["text"],
+        language=language,
+        speaker=speaker,
+        instruct=instruct,
+    )
+    clip = trim_silence(resample_linear(to_mono_float(wavs), int(sr), target_sr), target_sr)
+    peak = float(np.max(np.abs(clip))) if len(clip) else 0.0
+    if peak > 0.92:
+        clip = clip * (0.92 / peak)
+
+    dur_s = len(clip) / target_sr
+    timings.append({
+        "id": job["id"],
+        "role": role,
+        "beat_ids": job.get("beat_ids") or [],
+        "start": round(cursor_s, 3),
+        "end": round(cursor_s + dur_s, 3),
+        "duration": round(dur_s, 3),
+    })
+    chunks.append(clip)
+    cursor_s += dur_s
+
+    if i < len(jobs) - 1:
+        pause_s = 0.40 if role == "hook" else 0.26
+        chunks.append(np.zeros(int(target_sr * pause_s), dtype=np.float32))
+        cursor_s += pause_s
+
+chunks.append(np.zeros(int(target_sr * 0.22), dtype=np.float32))
+full_audio = np.concatenate(chunks)
+out_dir = Path("/kaggle/working")
+out_dir.mkdir(parents=True, exist_ok=True)
+
+wav_path = out_dir / "voice_en.wav"
+sf.write(wav_path, full_audio, target_sr, subtype="PCM_16")
+timings_path = out_dir / "section_timings.json"
+timings_path.write_text(json.dumps(timings, indent=2) + "\n", encoding="utf-8")
+total_dur = len(full_audio) / target_sr
+print(f"Saved {wav_path} ({total_dur:.2f}s @ {target_sr}Hz) and {timings_path}")
+
+# Word alignment on CPU (avoids cuDNN version friction on Kaggle T4)
+print(f"Aligning words with faster-whisper ({whisper_model_name}, cpu/int8)...")
+w_model = WhisperModel(whisper_model_name, device="cpu", compute_type="int8")
+segs, _info = w_model.transcribe(str(wav_path), language="en" if lang_raw.startswith("en") else None, word_timestamps=True, vad_filter=False)
+words = []
+text_parts = []
+for seg in segs:
+    text_parts.append(seg.text.strip())
+    for w in seg.words or []:
+        tok = w.word.strip()
+        if not tok:
+            continue
+        words.append({
+            "word": tok,
+            "start": round(float(w.start), 3),
+            "end": round(float(w.end), 3),
+            "probability": round(float(getattr(w, "probability", 1.0)), 3),
+        })
+
+raw_doc = {"duration": round(total_dur, 3), "text": " ".join(text_parts).strip(), "words": words}
+words_path = out_dir / "words_en.json"
+words_path.write_text(json.dumps(raw_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+print(f"Saved {words_path} ({len(words)} words)")
+
+
+# RMS pause-onset fixer (corrects Whisper zero-duration clamped starts after pauses)
+def find_onset(t_lo: float, t_hi: float) -> float | None:
+    i0 = max(0, int(t_lo * target_sr))
+    i1 = min(len(full_audio), int(t_hi * target_sr))
+    hop = max(1, int(0.01 * target_sr))
+    seg = full_audio[i0:i1]
+    n = len(seg) // hop
+    if n < 3:
+        return None
+    rms = np.sqrt(np.mean(seg[: n * hop].reshape(n, hop) ** 2, axis=1) + 1e-12)
+    thresh = max(0.012, 0.14 * float(np.percentile(rms, 90)))
+    for k in range(n - 1):
+        if rms[k] >= thresh and rms[k + 1] >= thresh:
+            return t_lo + k * 0.01
+    return None
+
+
+fixed_words = [dict(w) for w in words]
+adjusted = 0
+for i, w in enumerate(fixed_words):
+    dur = float(w["end"]) - float(w["start"])
+    prev_end = float(fixed_words[i - 1]["end"]) if i > 0 else 0.0
+    gap = float(w["start"]) - prev_end
+    if dur < 0.08 and gap >= 0.25:
+        onset = find_onset(prev_end + 0.04, float(w["end"]) + 0.02)
+        if onset is None:
+            new_start = max(prev_end + 0.04, float(w["start"]) - min(0.35, gap * 0.6))
+        else:
+            new_start = max(prev_end + 0.03, min(onset, float(w["start"]) - 0.10))
+        if new_start < float(w["start"]) - 0.02:
+            w["start"] = round(new_start, 3)
+            if float(w["end"]) - float(w["start"]) < 0.08:
+                nxt = float(fixed_words[i + 1]["start"]) if i + 1 < len(fixed_words) else total_dur
+                w["end"] = round(min(nxt, float(w["start"]) + 0.12), 3)
+            adjusted += 1
+
+fixed_doc = {**raw_doc, "words": fixed_words}
+fixed_path = out_dir / "words_en_fixed.json"
+fixed_path.write_text(json.dumps(fixed_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+print(f"Saved {fixed_path} (adjusted {adjusted} paused word onset(s))")
+'''
+
+KAGGLE_README_TEMPLATE = """# Kaggle GPU Workflow (Run in 2 Separate Notebooks)
+
+1. **Notebook A — Voice + Word Timestamps (`generate_voice_tts.py`)**
+   - Cell 1: `!pip install -q "qwen-tts==0.1.1" "transformers==4.57.3" "accelerate==1.12.0" soundfile faster-whisper`
+   - Cell 2: run `generate_voice_tts.py` with `kaggle_manifest.json` attached.
+   - Outputs: `voice_en.wav`, `words_en.json`, `words_en_fixed.json`, `section_timings.json`.
+
+2. **Notebook B — SDXL Hero Art (`generate_hero_art.py`)**
+   - Run in a fresh Kaggle GPU session (avoids `diffusers` vs `huggingface-hub 0.36.2` conflict).
+   - Outputs: `hero_art.png`, `hero_alt.png`.
+
+Download outputs to `D:\\Downloads` and run:
+`python3 scripts/studio_cli.py import-kaggle --channel <ch> --slug <ep> --from-dir /mnt/d/Downloads`
+"""
+
+
+def _build_resolved_sections(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    beats = plan.get("beats") or []
+    beat_map = {str(b.get("id", "")).strip(): b for b in beats if str(b.get("id", "")).strip()}
+    raw_sections = plan.get("sections") or []
+    resolved: list[dict[str, Any]] = []
+    if raw_sections:
+        for sec in raw_sections:
+            b_ids = [str(x).strip() for x in (sec.get("beat_ids") or []) if str(x).strip() in beat_map]
+            text = " ".join(str(beat_map[bid].get("narration", "")).strip() for bid in b_ids).strip()
+            if not text:
+                continue
+            resolved.append({
+                "id": str(sec.get("id", f"s{len(resolved) + 1:02d}")),
+                "role": str(sec.get("role", "mechanism")),
+                "target_s": int(sec.get("target_s", 0) or 0),
+                "beat_ids": b_ids,
+                "text": text,
+            })
+    if not resolved:
+        full_text = str(plan.get("narration_full", "")).strip()
+        if full_text:
+            resolved.append({
+                "id": "full",
+                "role": "single_take",
+                "target_s": 0,
+                "beat_ids": [str(b.get("id", "")).strip() for b in beats],
+                "text": full_text,
+            })
+    return resolved
 
 
 def _generate_hero_prompts(
     ch: dict[str, Any],
     plan: dict[str, Any],
+    aspect: str,
     channel_slug: str,
     episode_slug: str,
     db_path: Path,
 ) -> tuple[str, str, str]:
     router = LLMRouter(db_path=db_path)
+    composition_note = (
+        "focal subject positioned in the UPPER-MIDDLE band with clean dark negative space at the BOTTOM third for vertical captions"
+        if aspect == "9:16"
+        else "focal subject positioned RIGHT-OF-CENTER with clean dark negative space on the LEFT third for bold overlay text"
+    )
     sys_prompt = (
         f"You are the Thumbnail Art Director for YouTube channel '{ch['name']}' (niche: {ch['niche']}).\n"
-        "Write TWO vivid, photorealistic/3D-cinematic, TEXT-FREE 16:9 image prompts for SDXL:\n"
-        "1. `hero_art_prompt`: the core reveal/payoff visual, focal subject positioned RIGHT-OF-CENTER "
-        "with clean dark negative space on the LEFT third for bold overlay text.\n"
-        "2. `hero_alt_prompt`: a contrasting 'before/problem/wrong-way' visual for a 50/50 split thumbnail, "
-        "strong central-left silhouette, high contrast.\n"
+        f"Write TWO vivid, photorealistic/3D-cinematic, TEXT-FREE {aspect} image prompts for SDXL:\n"
+        f"1. `hero_art_prompt`: the core reveal/payoff visual, {composition_note}.\n"
+        "2. `hero_alt_prompt`: a contrasting 'before/problem/wrong-way' visual for a split contrast layout, "
+        "strong central silhouette, high contrast.\n"
         "Rules: NO text, NO letters, NO numbers, NO diagrams, NO borders, NO watermarks.\n"
         "Respond with ONLY a single valid JSON object:\n"
         '{"hero_art_prompt": "...", "hero_alt_prompt": "..."}'
@@ -118,6 +381,7 @@ def export_kaggle_bundle(
     channel_slug: str,
     episode_slug: str,
     *,
+    fmt: str = "",
     regen_prompts: bool = False,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
@@ -128,9 +392,11 @@ def export_kaggle_bundle(
     job_dir, _stage = resolve_job_dir(ch, channel_slug, episode_slug, db_path=db)
     plan_path = job_dir / "script_plan.json"
     if not plan_path.is_file():
-        raise FileNotFoundError(f"Missing {plan_path} — run `plan-script` first.")
+        raise FileNotFoundError(f"Missing {plan_path} — run `plan-script` or `carve-short` first.")
 
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    active_fmt = fmt or str(plan.get("format") or plan.get("format_source") or "long")
+    profile = get_profile(ch, active_fmt)
     meta_path = job_dir / "package" / "metadata.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
 
@@ -139,7 +405,9 @@ def export_kaggle_bundle(
     prompt_source = "metadata.json"
 
     if not hero_prompt or not alt_prompt:
-        gen_hero, gen_alt, prompt_source = _generate_hero_prompts(ch, plan, channel_slug, episode_slug, db)
+        gen_hero, gen_alt, prompt_source = _generate_hero_prompts(
+            ch, plan, profile["aspect"], channel_slug, episode_slug, db
+        )
         hero_prompt = hero_prompt or gen_hero
         alt_prompt = alt_prompt or gen_alt
         if meta_path.is_file():
@@ -147,31 +415,57 @@ def export_kaggle_bundle(
             meta["hero_alt_prompt"] = alt_prompt
             meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
+    resolved_sections = _build_resolved_sections(plan)
     manifest = {
+        "schema_version": int(plan.get("schema_version", 1)),
         "channel": channel_slug,
         "episode": episode_slug,
+        "format": active_fmt,
+        "aspect": profile["aspect"],
+        "width": profile["width"],
+        "height": profile["height"],
         "language": str(ch.get("language", "en")),
-        "target_duration_s": int(ch.get("target_duration_s", 60)),
+        "target_duration_s": int(profile["target_duration_s"]),
+        "tts_mode": profile["tts_mode"],
+        "voice": profile["voice"],
         "title": (meta.get("titles") or plan.get("title_ideas") or [episode_slug])[0],
         "narration_full": str(plan.get("narration_full", "")).strip(),
+        "sections": resolved_sections,
         "beats": plan.get("beats") or [],
         "hero_art_prompt": hero_prompt,
         "hero_alt_prompt": alt_prompt,
         "negative_prompt": DEFAULT_NEG_PROMPT,
-        "expected_outputs": ["voice_en.wav", "words_en.json", "hero_art.png", "hero_alt.png"],
+        "expected_outputs": [
+            "voice_en.wav",
+            "words_en.json",
+            "words_en_fixed.json",
+            "section_timings.json",
+            "hero_art.png",
+            "hero_alt.png",
+        ],
     }
 
     bundle_dir = job_dir / "kaggle_bundle"
     bundle_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = bundle_dir / "kaggle_manifest.json"
-    script_path = bundle_dir / "generate_hero_art.py"
+    art_script_path = bundle_dir / "generate_hero_art.py"
+    voice_script_path = bundle_dir / "generate_voice_tts.py"
+    readme_path = bundle_dir / "README_KAGGLE.md"
+
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    script_path.write_text(GEN_SCRIPT_TEMPLATE, encoding="utf-8")
+    art_script_path.write_text(GEN_SCRIPT_TEMPLATE, encoding="utf-8")
+    voice_script_path.write_text(VOICE_SCRIPT_TEMPLATE, encoding="utf-8")
+    readme_path.write_text(KAGGLE_README_TEMPLATE, encoding="utf-8")
 
     return {
         "bundle_dir": str(bundle_dir),
+        "format": active_fmt,
+        "tts_mode": profile["tts_mode"],
+        "sections_count": len(resolved_sections),
         "manifest_path": str(manifest_path),
-        "script_path": str(script_path),
+        "script_path": str(art_script_path),
+        "voice_script_path": str(voice_script_path),
+        "readme_path": str(readme_path),
         "prompt_source": prompt_source,
         "hero_art_prompt": hero_prompt,
         "hero_alt_prompt": alt_prompt,
@@ -181,6 +475,8 @@ def export_kaggle_bundle(
 def _is_wanted_asset(name: str) -> bool:
     low = name.lower()
     if low in ("hero_art.png", "hero_art.jpg", "hero_alt.png", "hero_alt.jpg"):
+        return True
+    if low == "section_timings.json":
         return True
     if low.startswith("voice") and low.endswith(".wav"):
         return True
@@ -251,7 +547,9 @@ def import_kaggle_bundle(
             imported.append(f.name)
 
     if not imported:
-        raise RuntimeError("No matching assets (hero_art/hero_alt/voice*.wav/words*.json/captions*) found.")
+        raise RuntimeError(
+            "No matching assets (hero_art/hero_alt/voice*.wav/words*.json/section_timings.json/captions*) found."
+        )
 
     got_wav = any(n.lower().endswith(".wav") for n in imported)
     keep_stages = ("mastered", "packaged", "uploaded", "analyzed")
@@ -264,9 +562,13 @@ def import_kaggle_bundle(
             artifacts["hero_art"] = n
         elif low.startswith("hero_alt."):
             artifacts["hero_alt"] = n
+        elif low == "section_timings.json":
+            artifacts["section_timings"] = n
         elif low.endswith(".wav"):
             artifacts["voice_wav"] = n
-        elif low.endswith(".json"):
+        elif low.startswith("words") and low.endswith("_fixed.json"):
+            artifacts["words_fixed_json"] = n
+        elif low.startswith("words") and low.endswith(".json"):
             artifacts["words_json"] = n
 
     upsert_episode(

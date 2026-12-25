@@ -328,15 +328,31 @@ def cmd_carve_short(args) -> None:
         if not hook_ov or not loop_tail:
             raise ValueError(f"Short cut {cid} must have both hook_override and loop_tail.")
 
-        first_vis = str(beat_map[reuse_ids[0]].get("visual_directive", "")).strip() if reuse_ids else ""
+        angle_txt = str(cut.get("angle", "")).strip()
+        if ":" in angle_txt:
+            head = angle_txt.split(":", 1)[0].strip()
+            hook_sub = head if 8 <= len(head) <= 44 else ""
+        else:
+            hook_sub = ""
+        if not hook_sub:
+            raw_sub = str(cut.get("title_idea") or angle_txt).strip()
+            hook_sub = (
+                raw_sub[:48].rsplit(" ", 1)[0].rstrip(" ,;:-") or raw_sub[:48]
+                if len(raw_sub) > 48
+                else raw_sub
+            )
         s_beats = [{
             "id": "b01",
             "section_id": "s01_hook",
             "title": "HOOK",
-            "subtitle": str(cut.get("angle", ""))[:44],
+            "subtitle": hook_sub,
             "narration": hook_ov,
-            "visual_directive": f"[9:16 HOOK] {first_vis or cut.get('angle', '')}",
-            "broll_query": str(beat_map[reuse_ids[0]].get("broll_query", "")) if reuse_ids else "",
+            "visual_directive": (
+                f"[9:16 HOOK] Tight vertical opener framing the paradox visually "
+                f"(distinct establishing shot for '{angle_txt}' - kinetic hook caption + high-contrast hero subject, "
+                f"before cutting into the detailed diagram in b02)."
+            ),
+            "broll_query": "",
             "sfx_intent": "impact",
         }]
         body_ids = []
@@ -347,7 +363,7 @@ def cmd_carve_short(args) -> None:
             s_beats.append({
                 "id": new_id,
                 "section_id": "s02_body",
-                "parent_beat_id": bid,
+                "source_parent_beat_id": bid,
                 "title": str(src_b.get("title", "")),
                 "subtitle": str(src_b.get("subtitle", "")),
                 "narration": str(src_b.get("narration", "")).strip(),

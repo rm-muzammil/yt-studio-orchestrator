@@ -206,6 +206,7 @@ def check_script(
         "(5) Concrete visual_directive feasibility on every beat.\n"
         "(6) For schema_version 2 long-form scripts: verify every shorts_cuts[] entry works standalone "
         "with a punchy hook_override, smooth transitions into reuse_beat_ids, and a looping loop_tail.\n"
+        "Note: `source_parent_beat_id` or `parent_beat_id` inside a Short beat is provenance pointing to the parent long episode (NOT a local beat ID in this Short) - do not flag it as missing.\n"
         "Respond with ONLY a single valid JSON object:\n"
         "{\n"
         '  "verdict": "pass" | "revise",\n'

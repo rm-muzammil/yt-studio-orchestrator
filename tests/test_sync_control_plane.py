@@ -71,7 +71,7 @@ def test_collect_payload_reads_sqlite_and_manifest(tmp_path: Path):
 
 
 def test_build_command_argv_variants_and_guardrails(tmp_path: Path):
-    repo, job_dir, db = _seed_workspace(tmp_path)
+    repo, _job_dir, db = _seed_workspace(tmp_path)
     smoke_argv, smoke_t = build_command_argv(
         {
             "id": 1,

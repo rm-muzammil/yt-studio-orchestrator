@@ -14,7 +14,7 @@ def test_chunk_words_splits_on_sentence_boundaries() -> None:
 
 def test_wrap_two_lines_avoids_dangling_articles_and_prepositions() -> None:
     wrapped = _wrap_two_lines(
-        "Electrons slip cleanly to the other side inside the chip.".split()
+        ["Electrons", "slip", "cleanly", "to", "the", "other", "side", "inside", "the", "chip."]
     )
     lines = wrapped.splitlines()
     assert len(lines) == 2

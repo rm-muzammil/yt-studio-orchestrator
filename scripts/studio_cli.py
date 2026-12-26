@@ -1,5 +1,6 @@
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -11,16 +12,21 @@ from core.analytics import (
     import_analytics,
     load_learnings,
 )
-from core.config import list_channels, load_channel
-from core.critic import check_script
+from core.config import get_profile, list_channels, load_channel
+from core.critic import check_script, resolve_job_dir
 from core.kaggle_bundle import export_kaggle_bundle, import_kaggle_bundle
 from core.llm_router import LLMRouter
 from core.packager import package_episode, rethumb_episode
-from core.state_db import get_summary, init_db, upsert_channel, upsert_episode
+from core.state_db import connect, get_summary, init_db, upsert_channel, upsert_episode
 from core.topic_scout import list_queue, scout_topics
 from core.uploader import upload_episode
 from core.youtube_auth import authorize_channel
 from scripts.discover_free_models import discover
+
+
+def _slugify_part(text: str) -> str:
+    clean = re.sub(r"[^a-z0-9]+", "-", text.lower().strip()).strip("-")
+    return clean or "short"
 
 
 def cmd_init(_args) -> None:
@@ -42,6 +48,7 @@ def cmd_seed_ep1(_args) -> None:
         title="How Quantum Tunneling Stores Your Photos",
         topic="Quantum tunneling in NAND flash memory",
         stage="mastered",
+        fmt="long",
         job_dir="/mnt/d/media-jobs/001-quantum-tunneling",
         artifacts={
             "voice_wav": "voice_en_v4_aiden.wav",
@@ -69,8 +76,10 @@ def cmd_status(_args) -> None:
     if not s["episodes"]:
         print("  (none)")
     for e in s["episodes"]:
+        fmt = e.get("format") or "long"
+        parent = f" parent={e['parent_episode_id']}" if e.get("parent_episode_id") else ""
         vid = f" yt={e['youtube_video_id']}" if e["youtube_video_id"] else ""
-        print(f"  {e['id']:<42} stage={e['stage']:<10}{vid} {e['title']}")
+        print(f"  {e['id']:<44} [{fmt:<5}] stage={e['stage']:<9}{vid}{parent} {e['title']}")
 
     print("\n=== LLM CALLS ===")
     if not s["llm_calls"]:
@@ -86,7 +95,17 @@ def cmd_plan_script(args) -> None:
     db_path = init_db()
     ch = load_channel(args.channel)
     upsert_channel(ch, db_path=db_path)
-    dur = args.duration or int(ch.get("target_duration_s", 60))
+    fmt = args.format
+    profile = get_profile(ch, fmt)
+    short_profile = get_profile(ch, "short")
+
+    dur = args.duration or int(profile["target_duration_s"])
+    if args.duration:
+        min_w, max_w = max(40, int(dur * 2.1)), max(80, int(dur * 3.0))
+    else:
+        min_w, max_w = profile["word_range"]
+    target_w = (min_w + max_w) // 2
+
     rules = "\n".join(f"- {r}" for r in ch.get("style_rules", []))
     learnings = format_learnings_block(args.channel)
     safety = (
@@ -95,38 +114,108 @@ def cmd_plan_script(args) -> None:
         else "Keep facts accurate, engaging, and free of sensationalized misinformation."
     )
 
+    if fmt == "long":
+        schema_block = (
+            "{\n"
+            '  "title_ideas": ["...", "...", "..."],\n'
+            '  "hook": "first 2-3 punchy spoken sentences establishing stakes + curiosity gap",\n'
+            '  "hook_meta": {\n'
+            '    "pattern": "paradox_stakes|mystery_reveal|myth_reversal",\n'
+            '    "open_loop": "exact unanswered question created in the first 8s",\n'
+            '    "why_watch_line": "explicit reason/payoff promised within the first 15s"\n'
+            "  },\n"
+            '  "sections": [\n'
+            '    {"id": "s01_hook", "role": "hook", "target_s": 22, "beat_ids": ["b01", "b02"]},\n'
+            '    {"id": "s02_myth", "role": "setup_myth", "target_s": 45, "beat_ids": ["b03", "b04"]},\n'
+            '    {"id": "s03_mech", "role": "mechanism", "target_s": 95, "beat_ids": ["b05", "b06", "b07", "b08"]},\n'
+            '    {"id": "s04_proof", "role": "proof_history", "target_s": 68, "beat_ids": ["b09", "b10", "b11"]},\n'
+            '    {"id": "s05_payoff", "role": "payoff_bridge", "target_s": 40, "beat_ids": ["b12", "b13"]}\n'
+            "  ],\n"
+            '  "beats": [\n'
+            '    {"id": "b01", "section_id": "s01_hook", "title": "SHORT TITLE", "subtitle": "short subtitle", '
+            '"narration": "exact sentence(s) from narration_full", '
+            '"visual_directive": "REQUIRED concrete Manim/diagram or scene action (never empty)", '
+            '"broll_query": "stock/SDXL concept or empty string", '
+            '"sfx_intent": "riser|impact|transition|reveal|click|resolve"}\n'
+            "  ],\n"
+            '  "shorts_cuts": [\n'
+            '    {"id": "short-01", "slug_suffix": "s1-short-angle", '
+            '"angle": "one punchy standalone revelation", '
+            '"hook_override": "standalone 1-sentence 0-3s Shorts hook with high stakes", '
+            '"reuse_beat_ids": ["b05", "b06", "b09"], '
+            '"loop_tail": "1 crisp closing line looping cleanly back to hook_override", '
+            '"title_idea": "punchy Shorts title under 65 chars", '
+            '"cta_mode": "related_video_bridge"}\n'
+            "  ],\n"
+            '  "description": "hook-first YouTube description",\n'
+            '  "tags": ["tag1", "tag2", "tag3"]\n'
+            "}"
+        )
+        req_keys = (
+            "title_ideas", "hook", "hook_meta", "sections",
+            "beats", "shorts_cuts", "description", "tags",
+        )
+        user_prompt = (
+            f"Write a {dur}-second ({round(dur / 60, 1)}-minute) 16:9 science explainer about: {args.topic}\n"
+            f"WORD COUNT: strictly between {min_w} and {max_w} spoken words (target ~{target_w} words) "
+            "across 13-18 beats grouped into the 5 required sections.\n"
+            "CRITICAL HOOK RULE: Do NOT start with a bare analogy or filler ('hey guys', 'welcome back', 'in this video'). "
+            "Open with real stakes/paradox/mystery + a clear why-watch promise inside 15 seconds.\n"
+            "CRITICAL VISUAL RULE: Every single beat MUST have a non-empty, concrete `visual_directive`.\n"
+            f"CRITICAL SHORTS RULE: Include 1-2 `shorts_cuts[]` recipes. Each Short's combined words "
+            f"(`hook_override` + reused beats + `loop_tail`) MUST stay between {short_profile['word_range'][0]} "
+            f"and {short_profile['word_range'][1]} words so it lands cleanly under 60 seconds.\n"
+            "Return ALL top-level keys (do NOT nest beats inside sections)."
+        )
+    else:
+        schema_block = (
+            "{\n"
+            '  "title_ideas": ["...", "...", "..."],\n'
+            '  "hook": "first 1-2 punchy spoken sentences with stakes + open loop",\n'
+            '  "hook_meta": {\n'
+            '    "pattern": "paradox_stakes|mystery_reveal|myth_reversal",\n'
+            '    "open_loop": "exact curiosity gap opened in 0-3s",\n'
+            '    "why_watch_line": "payoff promised immediately"\n'
+            "  },\n"
+            '  "sections": [\n'
+            '    {"id": "s01_hook", "role": "hook", "target_s": 8, "beat_ids": ["b01"]},\n'
+            '    {"id": "s02_mech", "role": "mechanism", "target_s": 32, "beat_ids": ["b02", "b03", "b04", "b05"]},\n'
+            '    {"id": "s03_loop", "role": "payoff_bridge", "target_s": 12, "beat_ids": ["b06"]}\n'
+            "  ],\n"
+            '  "beats": [\n'
+            '    {"id": "b01", "section_id": "s01_hook", "title": "SHORT TITLE", "subtitle": "short subtitle", '
+            '"narration": "exact sentence(s)", '
+            '"visual_directive": "REQUIRED concrete 9:16 vertical visual action", '
+            '"broll_query": "", '
+            '"sfx_intent": "riser|impact|transition|reveal|click|resolve"}\n'
+            "  ],\n"
+            '  "description": "hook-first Shorts description",\n'
+            '  "tags": ["tag1", "tag2", "tag3"]\n'
+            "}"
+        )
+        req_keys = ("title_ideas", "hook", "hook_meta", "sections", "beats", "description", "tags")
+        user_prompt = (
+            f"Write a {dur}-second 9:16 vertical Short about: {args.topic}\n"
+            f"WORD COUNT: strictly between {min_w} and {max_w} spoken words (target ~{target_w} words) across 6-8 beats.\n"
+            "Open with immediate stakes/paradox in 0-3s, keep every beat's `visual_directive` non-empty, "
+            "and end on a crisp line that loops cleanly back into the opening."
+        )
+
     system_prompt = (
         f"You are the head scriptwriter for the YouTube channel '{ch['name']}' "
-        f"(niche: {ch['niche']}, audience: {ch.get('audience', 'general')}, language: {ch.get('language', 'en')}).\n"
+        f"(niche: {ch['niche']}, audience: {ch.get('audience', 'general')}, "
+        f"language: {ch.get('language', 'en')}, format: {fmt} {profile['aspect']}).\n"
         f"Renderer pipeline: {ch.get('renderer', 'manim_explainer')}.\n"
         f"Style rules:\n{rules}\n"
         + (f"{learnings}\n" if learnings else "")
         + f"{safety}\n"
         "Respond with ONLY a single valid JSON object matching this exact schema:\n"
-        "{\n"
-        '  "title_ideas": ["...", "...", "..."],\n'
-        '  "hook": "first 1-2 spoken sentences",\n'
-        '  "narration_full": "continuous single-take spoken script with natural punctuation",\n'
-        '  "beats": [\n'
-        '    {"id": "b01", "title": "SHORT TITLE", "subtitle": "short subtitle", '
-        '"narration": "exact sentence(s) from narration_full", '
-        '"visual_directive": "concrete visual action", '
-        '"broll_query": "stock search phrase or empty string", '
-        '"sfx_intent": "riser|impact|transition|reveal|click|resolve"}\n'
-        "  ],\n"
-        '  "description": "hook-first YouTube description",\n'
-        '  "tags": ["tag1", "tag2", "tag3"]\n'
-        "}"
-    )
-    user_prompt = (
-        f"Write a tight ~{dur}-second episode script about: {args.topic}\n"
-        f"Target roughly {int(dur * 2.5)} spoken words across 8-12 beats. "
-        "Make narration_full equal the clean joined beat narrations."
+        + schema_block
     )
 
     job_dir = Path(ch["paths"]["job_root"]) / args.slug
     if args.dry_run:
-        print(f"DRY RUN -> would write {job_dir / 'script_plan.json'}")
+        print(f"DRY RUN -> would write {job_dir / 'script_plan.json'} (format={fmt}, target={dur}s, words={min_w}-{max_w})")
         print("--- SYSTEM ---\n" + system_prompt)
         print("--- USER ---\n" + user_prompt)
         return
@@ -140,39 +229,232 @@ def cmd_plan_script(args) -> None:
         ],
         channel_slug=args.channel,
         episode_slug=args.slug,
+        max_tokens=8192,
+        timeout=120,
         expect_json=True,
-        required_keys=("title_ideas", "hook", "narration_full", "beats", "description", "tags"),
+        required_keys=req_keys,
     )
+
+    plan_doc = dict(res["json"])
+    plan_doc["schema_version"] = 2
+    if fmt == "long":
+        plan_doc["format_source"] = "long"
+    else:
+        plan_doc["format"] = "short"
+
+    # Always derive narration_full from beats so narration and beats never drift
+    joined = " ".join(
+        str(b.get("narration", "")).strip() for b in (plan_doc.get("beats") or [])
+    ).strip()
+    if joined:
+        plan_doc["narration_full"] = joined
 
     job_dir.mkdir(parents=True, exist_ok=True)
     plan_path = job_dir / "script_plan.json"
-    plan_path.write_text(json.dumps(res["json"], indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    plan_path.write_text(json.dumps(plan_doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    title = (res["json"]["title_ideas"] or [args.topic])[0]
+    title = (plan_doc.get("title_ideas") or [args.topic])[0]
+    wc = len(str(plan_doc.get("narration_full", "")).split())
     upsert_episode(
         args.channel,
         args.slug,
         title=title,
         topic=args.topic,
         stage="scripted",
+        fmt=fmt,
         job_dir=str(job_dir),
-        artifacts={"script_plan": "script_plan.json", "llm_provider": res["provider"], "llm_model": res["model"]},
+        artifacts={
+            "script_plan": "script_plan.json",
+            "schema_version": 2,
+            "word_count": wc,
+            "llm_provider": res["provider"],
+            "llm_model": res["model"],
+        },
         db_path=db_path,
     )
-    print(f"Saved -> {plan_path} (via {res['provider']}/{res['model']}, {res['latency_ms']} ms)")
+    print(f"Saved -> {plan_path} (format={fmt}, via {res['provider']}/{res['model']}, {res['latency_ms']} ms)")
     print(f"Top title: {title}")
-    print(f"Beats: {len(res['json']['beats'])} | Review script_plan.json before voicing.")
+    print(
+        f"Words: {wc} | Beats: {len(plan_doc.get('beats') or [])} "
+        f"| Sections: {len(plan_doc.get('sections') or [])} "
+        f"| Shorts cuts: {len(plan_doc.get('shorts_cuts') or [])}"
+    )
+    print("Next step: run `qa` before voicing.")
+
+
+def cmd_carve_short(args) -> None:
+    db_path = init_db()
+    ch = load_channel(args.channel)
+    upsert_channel(ch, db_path=db_path)
+
+    parent_dir, _stage = resolve_job_dir(ch, args.channel, args.slug, db_path=db_path)
+    plan_path = parent_dir / "script_plan.json"
+    if not plan_path.is_file():
+        raise FileNotFoundError(f"Missing parent {plan_path}")
+
+    parent = json.loads(plan_path.read_text(encoding="utf-8"))
+    cuts = parent.get("shorts_cuts") or []
+    if not cuts:
+        raise RuntimeError(f"No shorts_cuts[] found in {plan_path}")
+
+    if args.cut_id:
+        selected = [c for c in cuts if str(c.get("id", "")) == args.cut_id]
+        if not selected:
+            avail = [c.get("id") for c in cuts]
+            raise ValueError(f"cut_id {args.cut_id!r} not found. Available: {avail}")
+    else:
+        selected = cuts
+
+    beat_map = {str(b.get("id", "")).strip(): b for b in (parent.get("beats") or [])}
+    parent_ep_id = f"{args.channel}:{args.slug}"
+    with connect(db_path) as conn:
+        row = conn.execute("SELECT youtube_video_id, title FROM episodes WHERE id = ?", (parent_ep_id,)).fetchone()
+    parent_yt_id = str(row["youtube_video_id"]) if row and row["youtube_video_id"] else ""
+    parent_title = str(row["title"]) if row and row["title"] else (parent.get("title_ideas") or [args.slug])[0]
+
+    for cut in selected:
+        cid = str(cut.get("id", "short-01"))
+        suffix = _slugify_part(str(cut.get("slug_suffix", cid)))
+        child_slug = f"{args.slug}-{suffix}"
+        child_dir = Path(ch["paths"]["job_root"]) / child_slug
+
+        reuse_ids = [str(x).strip() for x in (cut.get("reuse_beat_ids") or [])]
+        missing = [x for x in reuse_ids if x not in beat_map]
+        if missing:
+            raise ValueError(f"Short cut {cid} references missing parent beat(s): {missing}")
+
+        hook_ov = str(cut.get("hook_override", "")).strip()
+        loop_tail = str(cut.get("loop_tail", "")).strip()
+        if not hook_ov or not loop_tail:
+            raise ValueError(f"Short cut {cid} must have both hook_override and loop_tail.")
+
+        angle_txt = str(cut.get("angle", "")).strip()
+        if ":" in angle_txt:
+            head = angle_txt.split(":", 1)[0].strip()
+            hook_sub = head if 8 <= len(head) <= 44 else ""
+        else:
+            hook_sub = ""
+        if not hook_sub:
+            raw_sub = str(cut.get("title_idea") or angle_txt).strip()
+            hook_sub = (
+                raw_sub[:48].rsplit(" ", 1)[0].rstrip(" ,;:-") or raw_sub[:48]
+                if len(raw_sub) > 48
+                else raw_sub
+            )
+        s_beats = [{
+            "id": "b01",
+            "section_id": "s01_hook",
+            "title": "HOOK",
+            "subtitle": hook_sub,
+            "narration": hook_ov,
+            "visual_directive": (
+                f"[9:16 HOOK] Tight vertical opener framing the paradox visually "
+                f"(distinct establishing shot for '{angle_txt}' - kinetic hook caption + high-contrast hero subject, "
+                f"before cutting into the detailed diagram in b02)."
+            ),
+            "broll_query": "",
+            "sfx_intent": "impact",
+        }]
+        body_ids = []
+        for idx, bid in enumerate(reuse_ids, start=2):
+            src_b = beat_map[bid]
+            new_id = f"b{idx:02d}"
+            body_ids.append(new_id)
+            s_beats.append({
+                "id": new_id,
+                "section_id": "s02_body",
+                "source_parent_beat_id": bid,
+                "title": str(src_b.get("title", "")),
+                "subtitle": str(src_b.get("subtitle", "")),
+                "narration": str(src_b.get("narration", "")).strip(),
+                "visual_directive": str(src_b.get("visual_directive", "")).strip(),
+                "broll_query": str(src_b.get("broll_query", "")),
+                "sfx_intent": str(src_b.get("sfx_intent", "transition")),
+            })
+        loop_id = f"b{len(s_beats) + 1:02d}"
+        s_beats.append({
+            "id": loop_id,
+            "section_id": "s03_loop",
+            "title": "PAYOFF",
+            "subtitle": "Full Explainer Linked Below",
+            "narration": loop_tail,
+            "visual_directive": f"[9:16 LOOP] Tie back visually to opening frame of b01 ({cut.get('angle', '')})",
+            "broll_query": "",
+            "sfx_intent": "resolve",
+        })
+
+        narration_full = " ".join(b["narration"] for b in s_beats).strip()
+        wc = len(narration_full.split())
+        title = str(cut.get("title_idea") or cut.get("angle") or parent_title).strip()[:95]
+        link_line = (
+            f"Watch the full breakdown: https://youtu.be/{parent_yt_id}"
+            if parent_yt_id
+            else f"Full breakdown on {ch['name']} (link via Studio Related Video after publishing)."
+        )
+
+        child_plan = {
+            "schema_version": 2,
+            "format": "short",
+            "parent_episode_id": parent_ep_id,
+            "parent_job_dir": str(parent_dir),
+            "source_cut_id": cid,
+            "title_ideas": [title, str(cut.get("angle", title)), parent_title],
+            "hook": hook_ov,
+            "hook_meta": {
+                "pattern": "short_open_loop",
+                "open_loop": str(cut.get("angle", "")).strip(),
+                "why_watch_line": hook_ov,
+            },
+            "sections": [
+                {"id": "s01_hook", "role": "hook", "target_s": 6, "beat_ids": ["b01"]},
+                {"id": "s02_body", "role": "mechanism", "target_s": 36, "beat_ids": body_ids},
+                {"id": "s03_loop", "role": "payoff_bridge", "target_s": 8, "beat_ids": [loop_id]},
+            ],
+            "narration_full": narration_full,
+            "beats": s_beats,
+            "description": f"{hook_ov}\n\n{link_line}\n\n#Shorts #Science #IlmDecode",
+            "tags": list(dict.fromkeys(["shorts", *(parent.get("tags") or [])[:12]])),
+        }
+
+        child_dir.mkdir(parents=True, exist_ok=True)
+        out_path = child_dir / "script_plan.json"
+        out_path.write_text(json.dumps(child_plan, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+        upsert_episode(
+            args.channel,
+            child_slug,
+            title=title,
+            topic=str(cut.get("angle", parent_title)),
+            stage="scripted",
+            fmt="short",
+            parent_episode_id=parent_ep_id,
+            job_dir=str(child_dir),
+            artifacts={
+                "script_plan": "script_plan.json",
+                "source_cut_id": cid,
+                "word_count": wc,
+            },
+            db_path=db_path,
+        )
+        print(f"Carved {child_slug} ({cid}) -> {out_path} | {wc} words (~{round(wc / 2.65, 1)}s)")
+        print("  Reminder: after uploading both videos, link the parent inside YouTube Studio's Related Video picker.")
 
 
 def cmd_qa(args) -> None:
-    out = check_script(args.channel, args.slug)
+    out = check_script(args.channel, args.slug, fmt=args.format)
     rep = out["report"]
     c = rep["critic"]
     loc = rep["local_checks"]
-    print(f"Saved -> {out['path']} (via {rep['provider']}/{rep['model']})")
+    print(f"Saved -> {out['path']} (format={rep.get('format', 'long')}, via {rep['provider']}/{rep['model']})")
     print(f"Verdict: {c['verdict'].upper()} | Score: {c['score']}/100 | Words: {loc['word_count']} (~{loc['estimated_duration_s']}s)")
-    if loc["local_warnings"]:
+    if loc.get("hard_failures"):
+        print("Hard gate failures:")
+        for hf in loc["hard_failures"]:
+            print(f"  [FAIL] {hf}")
+    if loc.get("local_warnings"):
         print("Local warnings:", "; ".join(loc["local_warnings"]))
+    if loc.get("shorts_summary"):
+        print("Shorts cuts:", json.dumps(loc["shorts_summary"]))
     print("Summary:", c["summary"])
     for iss in c.get("issues") or []:
         print(f"  [{iss.get('severity', '?')}] {iss.get('beat_id', 'global')}: {iss.get('problem', '')}")
@@ -202,6 +484,7 @@ def cmd_package(args) -> None:
         args.channel,
         args.slug,
         hero_frame=args.hero_frame,
+        fmt=args.format,
         no_render=args.no_render,
     )
     m = out["metadata"]
@@ -284,7 +567,6 @@ def cmd_learnings(args) -> None:
             print(f"  * {r}")
 
 
-
 def cmd_rethumb(args) -> None:
     out = rethumb_episode(
         args.channel,
@@ -298,15 +580,23 @@ def cmd_rethumb(args) -> None:
         right_fx=args.right_fx,
         no_render=args.no_render,
     )
-    print(f"Re-rendered -> {out['package_dir']} (engine={out['render_engine']}, left={out['hero_left'] or 'svg'}, right={out.get('hero_right') or 'svg'})")
+    print(
+        f"Re-rendered -> {out['package_dir']} "
+        f"(engine={out['render_engine']}, left={out['hero_left'] or 'svg'}, right={out.get('hero_right') or 'svg'})"
+    )
     print("Thumbnails:", out["thumbnails"])
 
 
 def cmd_export_kaggle(args) -> None:
-    out = export_kaggle_bundle(args.channel, args.slug, regen_prompts=args.regen_prompts)
-    print(f"Bundle ready -> {out['bundle_dir']} (prompts={out['prompt_source']})")
-    print(f"  manifest: {out['manifest_path']}")
-    print(f"  script  : {out['script_path']}")
+    out = export_kaggle_bundle(args.channel, args.slug, fmt=args.format, regen_prompts=args.regen_prompts)
+    print(
+        f"Bundle ready -> {out['bundle_dir']} "
+        f"(format={out['format']}, tts={out['tts_mode']}, sections={out['sections_count']}, prompts={out['prompt_source']})"
+    )
+    print(f"  manifest     : {out['manifest_path']}")
+    print(f"  voice_script : {out['voice_script_path']}")
+    print(f"  art_script   : {out['script_path']}")
+    print(f"  readme       : {out['readme_path']}")
     print("  hero_art_prompt:", out["hero_art_prompt"])
     print("  hero_alt_prompt:", out["hero_alt_prompt"])
 
@@ -327,6 +617,7 @@ def cmd_import_kaggle(args) -> None:
         rt = out["rethumb"]
         print(f"Re-rendered -> {rt['package_dir']} (engine={rt['render_engine']})")
 
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Multi-channel YouTube Studio Orchestrator CLI")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -336,16 +627,23 @@ def main() -> None:
     sub.add_parser("status", help="Show channels, episodes, and LLM usage")
     sub.add_parser("discover-models", help="List live free/available models from configured providers")
 
-    ps = sub.add_parser("plan-script", help="Generate structured script + beat plan JSON via LLM router")
+    ps = sub.add_parser("plan-script", help="Generate v2 dual-profile script plan JSON via LLM router")
     ps.add_argument("--channel", required=True)
     ps.add_argument("--slug", required=True)
     ps.add_argument("--topic", required=True)
+    ps.add_argument("--format", default="long", choices=("long", "short"))
     ps.add_argument("--duration", type=int, default=0)
     ps.add_argument("--dry-run", action="store_true")
 
-    qa = sub.add_parser("qa", help="Run deterministic + LLM fact/QA review on script_plan.json")
+    cs = sub.add_parser("carve-short", help="Carve self-contained 9:16 Short script(s) from a parent long-form plan")
+    cs.add_argument("--channel", required=True)
+    cs.add_argument("--slug", required=True)
+    cs.add_argument("--cut-id", default="", help="Specific shorts_cuts[].id (default: carve all)")
+
+    qa = sub.add_parser("qa", help="Run hard gates + LLM fact/retention QA on script_plan.json")
     qa.add_argument("--channel", required=True)
     qa.add_argument("--slug", required=True)
+    qa.add_argument("--format", default="", choices=("", "long", "short"))
 
     sc = sub.add_parser("scout", help="Scout and score new topics (Serper/Brave + LLM)")
     sc.add_argument("--channel", required=True)
@@ -360,6 +658,7 @@ def main() -> None:
     pk.add_argument("--channel", required=True)
     pk.add_argument("--slug", required=True)
     pk.add_argument("--hero-frame", default="")
+    pk.add_argument("--format", default="", choices=("", "long", "short"))
     pk.add_argument("--no-render", action="store_true")
 
     au = sub.add_parser("auth", help="Run one-time OAuth flow for a channel")
@@ -404,7 +703,6 @@ def main() -> None:
     lr = sub.add_parser("learnings", help="Print accumulated retention learnings for a channel")
     lr.add_argument("--channel", required=True)
 
-
     rt = sub.add_parser("rethumb", help="Re-render 3 visual-first thumbnails with zero LLM calls")
     rt.add_argument("--channel", required=True)
     rt.add_argument("--slug", required=True)
@@ -417,9 +715,10 @@ def main() -> None:
     rt.add_argument("--right-fx", type=float, default=50.0)
     rt.add_argument("--no-render", action="store_true")
 
-    ek = sub.add_parser("export-kaggle", help="Export kaggle_manifest.json + SDXL hero-art script")
+    ek = sub.add_parser("export-kaggle", help="Export manifest + separate voice/art Kaggle scripts")
     ek.add_argument("--channel", required=True)
     ek.add_argument("--slug", required=True)
+    ek.add_argument("--format", default="", choices=("", "long", "short"))
     ek.add_argument("--regen-prompts", action="store_true")
 
     ik = sub.add_parser("import-kaggle", help="Import Kaggle GPU outputs (zip or dir) into episode job dir")
@@ -439,6 +738,7 @@ def main() -> None:
         "status": cmd_status,
         "discover-models": lambda _a: discover(),
         "plan-script": cmd_plan_script,
+        "carve-short": cmd_carve_short,
         "qa": cmd_qa,
         "scout": cmd_scout,
         "queue": cmd_queue,

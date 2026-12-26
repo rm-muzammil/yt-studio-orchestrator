@@ -18,6 +18,8 @@ STAGES = (
     "failed",
 )
 
+FORMATS = ("long", "short")
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -31,6 +33,14 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA foreign_keys=ON;")
     return conn
+
+
+def _migrate_episodes(conn: sqlite3.Connection) -> None:
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(episodes)").fetchall()}
+    if "format" not in cols:
+        conn.execute("ALTER TABLE episodes ADD COLUMN format TEXT NOT NULL DEFAULT 'long'")
+    if "parent_episode_id" not in cols:
+        conn.execute("ALTER TABLE episodes ADD COLUMN parent_episode_id TEXT NOT NULL DEFAULT ''")
 
 
 def init_db(db_path: Path | None = None) -> Path:
@@ -55,6 +65,8 @@ def init_db(db_path: Path | None = None) -> Path:
                 title TEXT NOT NULL DEFAULT '',
                 topic TEXT NOT NULL DEFAULT '',
                 stage TEXT NOT NULL,
+                format TEXT NOT NULL DEFAULT 'long',
+                parent_episode_id TEXT NOT NULL DEFAULT '',
                 job_dir TEXT NOT NULL DEFAULT '',
                 artifacts_json TEXT NOT NULL DEFAULT '{}',
                 error_msg TEXT NOT NULL DEFAULT '',
@@ -92,6 +104,7 @@ def init_db(db_path: Path | None = None) -> Path:
             );
             """
         )
+        _migrate_episodes(conn)
     return path
 
 
@@ -133,32 +146,43 @@ def upsert_episode(
     artifacts: dict[str, Any] | None = None,
     error_msg: str = "",
     youtube_video_id: str = "",
+    fmt: str = "",
+    parent_episode_id: str = "",
     db_path: Path | None = None,
 ) -> str:
     if stage not in STAGES:
         raise ValueError(f"Invalid stage '{stage}'. Expected one of {STAGES}")
+    if fmt and fmt not in FORMATS:
+        raise ValueError(f"Invalid format '{fmt}'. Expected one of {FORMATS}")
     ep_id = f"{channel_slug}:{episode_slug}"
     ts = _now_iso()
     with connect(db_path) as conn:
         row = conn.execute(
-            "SELECT title, topic, job_dir, artifacts_json, youtube_video_id FROM episodes WHERE id = ?",
+            """
+            SELECT title, topic, job_dir, artifacts_json, youtube_video_id, format, parent_episode_id
+            FROM episodes WHERE id = ?
+            """,
             (ep_id,),
         ).fetchone()
         if row:
             merged_art = json.loads(row["artifacts_json"] or "{}")
             if artifacts:
                 merged_art.update(artifacts)
+            final_fmt = fmt or row["format"] or "long"
+            final_parent = parent_episode_id or row["parent_episode_id"] or ""
             conn.execute(
                 """
                 UPDATE episodes SET
-                    title=?, topic=?, stage=?, job_dir=?, artifacts_json=?,
-                    error_msg=?, youtube_video_id=?, updated_at=?
+                    title=?, topic=?, stage=?, format=?, parent_episode_id=?,
+                    job_dir=?, artifacts_json=?, error_msg=?, youtube_video_id=?, updated_at=?
                 WHERE id=?
                 """,
                 (
                     title or row["title"],
                     topic or row["topic"],
                     stage,
+                    final_fmt,
+                    final_parent,
                     job_dir or row["job_dir"],
                     json.dumps(merged_art),
                     error_msg,
@@ -168,12 +192,13 @@ def upsert_episode(
                 ),
             )
         else:
+            final_fmt = fmt or "long"
             conn.execute(
                 """
                 INSERT INTO episodes
-                    (id, channel_slug, episode_slug, title, topic, stage, job_dir,
-                     artifacts_json, error_msg, youtube_video_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, channel_slug, episode_slug, title, topic, stage, format, parent_episode_id,
+                     job_dir, artifacts_json, error_msg, youtube_video_id, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     ep_id,
@@ -182,6 +207,8 @@ def upsert_episode(
                     title,
                     topic,
                     stage,
+                    final_fmt,
+                    parent_episode_id,
                     job_dir,
                     json.dumps(artifacts or {}),
                     error_msg,

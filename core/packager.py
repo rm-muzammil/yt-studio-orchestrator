@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from core.config import STUDIO_ROOT, load_channel
+from core.config import STUDIO_ROOT, get_profile, load_channel
 from core.critic import resolve_job_dir
 from core.llm_router import LLMRouter
 from core.state_db import init_db, upsert_channel, upsert_episode
@@ -179,6 +179,10 @@ def package_episode(
     hero_right: str = "",
     focus_x: float = 62.0,
     focus_y: float = 48.0,
+    hero_shift: float = 160.0,
+    left_fx: float = 64.0,
+    right_fx: float = 50.0,
+    fmt: str = "",
     no_render: bool = False,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
@@ -190,8 +194,19 @@ def package_episode(
     plan_path = job_dir / "script_plan.json"
     plan = json.loads(plan_path.read_text(encoding="utf-8")) if plan_path.is_file() else None
 
-    target_dur = int(ch.get("target_duration_s", 60))
-    chapters, ch_source = _build_chapters(job_dir, episode_slug, plan, target_dur)
+    active_fmt = fmt or str((plan or {}).get("format") or (plan or {}).get("format_source") or "long")
+    profile = get_profile(ch, active_fmt)
+    aspect = profile["aspect"]
+    hero_layout = (
+        "centered in the upper-middle frame with clean dark negative space along the bottom third"
+        if active_fmt == "short"
+        else "positioned right-of-center with clean dark negative space on the left"
+    )
+    target_dur = int(profile["target_duration_s"])
+    if active_fmt == "short":
+        chapters, ch_source = [], "skipped_short"
+    else:
+        chapters, ch_source = _build_chapters(job_dir, episode_slug, plan, target_dur)
 
     if plan:
         source_ctx = f"Script plan:\n{json.dumps(plan, ensure_ascii=False)}"
@@ -210,7 +225,7 @@ def package_episode(
         f"You are the YouTube Packaging Strategist for '{ch['name']}' (niche: {ch['niche']}).\n"
         f"{kids_rule}\n"
         "IMPORTANT: Thumbnail text must be 2-3 ultra-punchy words (NOT repeating the title). "
-        "Include a vivid, TEXT-FREE 16:9 image-generation prompt (`hero_art_prompt`) for a dramatic focal subject on the RIGHT side of the frame.\n"
+        f"Include a vivid, TEXT-FREE {aspect} image-generation prompt (`hero_art_prompt`) for a dramatic focal subject {hero_layout}.\n"
         "Respond with ONLY a single valid JSON object matching this exact schema:\n"
         "{\n"
         '  "titles": ["option 1", "option 2", "option 3", "option 4"],\n'
@@ -219,7 +234,7 @@ def package_episode(
         '  "hashtags": ["#Tag1", "#Tag2", "#Tag3"],\n'
         '  "pinned_comment": "question to spark discussion (or empty string if made for kids)",\n'
         '  "shorts_caption": "short vertical caption under 120 chars",\n'
-        '  "hero_art_prompt": "cinematic 16:9 illustration prompt, vivid focal subject positioned right-of-center, clean dark negative space on left, dramatic lighting, NO text, NO letters, NO watermark",\n'
+        f'  "hero_art_prompt": "cinematic {aspect} illustration prompt, vivid focal subject {hero_layout}, dramatic lighting, NO text, NO letters, NO watermark",\n'
         '  "thumb_concepts": [\n'
         '    {"layout": "dramatic_hero", "short_words": "2-3 WORDS"},\n'
         '    {"layout": "zoom_callout", "short_words": "2 WORDS"},\n'
@@ -238,6 +253,8 @@ def package_episode(
         channel_slug=channel_slug,
         episode_slug=episode_slug,
         temperature=0.5,
+        max_tokens=6144,
+        timeout=90,
         expect_json=True,
         required_keys=("titles", "description_hook", "tags", "pinned_comment", "shorts_caption", "thumb_concepts"),
     )
@@ -282,6 +299,8 @@ def package_episode(
     full_meta = {
         "channel": channel_slug,
         "episode": episode_slug,
+        "format": active_fmt,
+        "aspect": aspect,
         "provider": res["provider"],
         "model": res["model"],
         "made_for_kids": bool(ch.get("made_for_kids")),

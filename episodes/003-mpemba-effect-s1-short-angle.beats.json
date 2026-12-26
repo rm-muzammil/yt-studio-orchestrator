@@ -1,0 +1,47 @@
+{
+  "episode_id": "003-mpemba-effect-s1-short-angle",
+  "total_duration": 55.926,
+  "fps": 24,
+  "theme": {
+    "bg": "#070B14",
+    "surface": "#0F172A",
+    "grid": "#1E293B",
+    "text": "#F8FAFC",
+    "muted": "#CBD5E1",
+    "cyan": "#38BDF8",
+    "amber": "#F59E0B",
+    "green": "#22C55E",
+    "red": "#F87171",
+    "yellow": "#FDE047"
+  },
+  "beats": [
+    {
+      "id": "b01",
+      "start": 0.0,
+      "end": 6.08,
+      "title": "HOOK",
+      "subtitle": "Evaporation and convection"
+    },
+    {
+      "id": "b02",
+      "start": 6.08,
+      "end": 26.06,
+      "title": "EVAPORATION",
+      "subtitle": "Mass loss speeds cooling"
+    },
+    {
+      "id": "b03",
+      "start": 26.06,
+      "end": 47.28,
+      "title": "CONVECTION",
+      "subtitle": "Heat distribution"
+    },
+    {
+      "id": "b04",
+      "start": 47.28,
+      "end": 55.926,
+      "title": "PAYOFF",
+      "subtitle": "Full Explainer Linked Below"
+    }
+  ]
+}

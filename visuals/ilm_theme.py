@@ -164,3 +164,39 @@ def make_callout(
     tick = Line(anchor_pt, end_pt, stroke_color=color, stroke_width=1.8, stroke_opacity=0.80)
     t = txt(label, size=size, color=color, mono=mono).next_to(tick, direction, buff=0.12)
     return VGroup(dot, tick, t)
+def configure_canvas(fmt: str = "long", fps: int = 24) -> dict[str, float]:
+    """Configure Manim resolution/frame for 'long' (16:9) or 'short' (9:16)."""
+    from manim import config as _manim_config
+
+    if fmt == "short":
+        _manim_config.pixel_width = 1080
+        _manim_config.pixel_height = 1920
+        _manim_config.frame_width = 8.0
+        _manim_config.frame_height = 14.222
+    else:
+        _manim_config.pixel_width = 1920
+        _manim_config.pixel_height = 1080
+        _manim_config.frame_width = 14.222
+        _manim_config.frame_height = 8.0
+    _manim_config.frame_rate = int(fps)
+    return {
+        "frame_w": float(_manim_config.frame_width),
+        "frame_h": float(_manim_config.frame_height),
+        "safe_top": 5.5 if fmt == "short" else 3.4,
+        "safe_bottom": -3.8 if fmt == "short" else -2.7,
+        "safe_x": 3.0 if fmt == "short" else 6.4,
+    }
+
+
+def make_bg_field_vertical() -> VGroup:
+    """Oversized dot grid + ambient orbs tailored for 9:16 Shorts (8.0 x 14.222)."""
+    dots = VGroup(
+        *[
+            Dot([x, y, 0], radius=0.018, color=PALETTE["grid"], fill_opacity=0.42)
+            for x in np.linspace(-5.5, 5.5, 13)
+            for y in np.linspace(-9.0, 9.0, 21)
+        ]
+    )
+    orb_t = Circle(radius=4.6, stroke_width=0, fill_color="#0EA5E9", fill_opacity=0.04).move_to([-2.4, 3.8, 0])
+    orb_b = Circle(radius=5.0, stroke_width=0, fill_color="#1D4ED8", fill_opacity=0.045).move_to([2.6, -4.0, 0])
+    return VGroup(orb_t, orb_b, dots)

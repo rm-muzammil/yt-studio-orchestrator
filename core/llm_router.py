@@ -151,31 +151,56 @@ class LLMRouter:
             use_json = bool(expect_json and pcfg.get("supports_json_mode", False))
             t0 = time.monotonic()
             try:
-                text, p_tok, c_tok, finish = _post_chat(
-                    base_url=pcfg["base_url"],
-                    api_key=api_key,
-                    model=model,
-                    messages=messages,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    timeout=timeout,
-                    extra_headers=pcfg.get("extra_headers") or {},
-                    use_json_mode=use_json,
-                )
-                latency_ms = int((time.monotonic() - t0) * 1000)
-
                 parsed = None
-                if expect_json:
+                text = ""
+                p_tok = 0
+                c_tok = 0
+                attempt_msgs = list(messages)
+                max_attempts = 2 if expect_json else 1
+                for attempt in range(max_attempts):
+                    temp = temperature if attempt == 0 else min(temperature, 0.2)
+                    text, pt, ct, finish = _post_chat(
+                        base_url=pcfg["base_url"],
+                        api_key=api_key,
+                        model=model,
+                        messages=attempt_msgs,
+                        temperature=temp,
+                        max_tokens=max_tokens,
+                        timeout=timeout,
+                        extra_headers=pcfg.get("extra_headers") or {},
+                        use_json_mode=use_json,
+                    )
+                    p_tok += pt
+                    c_tok += ct
+                    if not expect_json:
+                        break
                     try:
                         parsed = extract_json(text)
+                        if required_keys:
+                            if not isinstance(parsed, dict):
+                                raise ValueError("Expected JSON object")
+                            missing = [k for k in required_keys if k not in parsed]
+                            if missing:
+                                raise ValueError(
+                                    f"Missing JSON keys: {missing} (got={list(parsed.keys())})"
+                                )
+                        break
                     except ValueError as exc:
-                        raise ValueError(f"{exc} [finish={finish}]") from exc
-                    if required_keys:
-                        if not isinstance(parsed, dict):
-                            raise ValueError("Expected JSON object")
-                        missing = [k for k in required_keys if k not in parsed]
-                        if missing:
-                            raise ValueError(f"Missing JSON keys: {missing}")
+                        err_s = f"{exc} [finish={finish}]"
+                        if attempt + 1 >= max_attempts:
+                            raise ValueError(err_s) from exc
+                        req_hint = f" Required top-level keys: {list(required_keys)}." if required_keys else ""
+                        attempt_msgs = list(messages) + [
+                            {
+                                "role": "user",
+                                "content": (
+                                    f"Previous JSON output failed validation: {err_s}. "
+                                    f"Return ONLY one complete, strictly valid JSON object "
+                                    f"(every key and string double-quoted, no trailing text).{req_hint}"
+                                ),
+                            }
+                        ]
+                latency_ms = int((time.monotonic() - t0) * 1000)
 
                 log_llm_call(
                     role=role,

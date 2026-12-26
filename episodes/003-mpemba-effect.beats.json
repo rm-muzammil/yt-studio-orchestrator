@@ -1,0 +1,110 @@
+{
+  "episode_id": "003-mpemba-effect",
+  "total_duration": 251.951,
+  "fps": 24,
+  "theme": {
+    "bg": "#070B14",
+    "surface": "#0F172A",
+    "grid": "#1E293B",
+    "text": "#F8FAFC",
+    "muted": "#CBD5E1",
+    "cyan": "#38BDF8",
+    "amber": "#F59E0B",
+    "green": "#22C55E",
+    "red": "#F87171",
+    "yellow": "#FDE047"
+  },
+  "beats": [
+    {
+      "id": "b01",
+      "start": 0.0,
+      "end": 12.98,
+      "title": "PARADOX INTRODUCTION",
+      "subtitle": "Hot beats cold?"
+    },
+    {
+      "id": "b02",
+      "start": 12.98,
+      "end": 27.381,
+      "title": "PROMISE",
+      "subtitle": "Why watch?"
+    },
+    {
+      "id": "b03",
+      "start": 27.381,
+      "end": 45.02,
+      "title": "KITCHEN LEGEND",
+      "subtitle": "The myth spreads"
+    },
+    {
+      "id": "b04",
+      "start": 45.02,
+      "end": 67.439,
+      "title": "SCIENTIFIC SKEPTICISM",
+      "subtitle": "Why dismissed"
+    },
+    {
+      "id": "b05",
+      "start": 67.439,
+      "end": 86.54,
+      "title": "EVAPORATION",
+      "subtitle": "Mass loss speeds cooling"
+    },
+    {
+      "id": "b06",
+      "start": 86.54,
+      "end": 106.84,
+      "title": "CONVECTION",
+      "subtitle": "Heat distribution"
+    },
+    {
+      "id": "b07",
+      "start": 106.84,
+      "end": 127.82,
+      "title": "DISSOLVED GASES",
+      "subtitle": "Bubble effect"
+    },
+    {
+      "id": "b08",
+      "start": 127.82,
+      "end": 151.566,
+      "title": "SUPERCOOLING",
+      "subtitle": "Late nucleation"
+    },
+    {
+      "id": "b09",
+      "start": 151.566,
+      "end": 177.82,
+      "title": "HISTORICAL ROOTS",
+      "subtitle": "From Aristotle to Mpemba"
+    },
+    {
+      "id": "b10",
+      "start": 177.82,
+      "end": 202.4,
+      "title": "MODERN EXPERIMENTS",
+      "subtitle": "Mixed results"
+    },
+    {
+      "id": "b11",
+      "start": 202.4,
+      "end": 224.014,
+      "title": "WHY THE DEBATE PERSISTS",
+      "subtitle": "Complex interplay"
+    },
+    {
+      "id": "b12",
+      "start": 224.014,
+      "end": 231.76,
+      "title": "ANSWER HOOK",
+      "subtitle": "Does it really happen?"
+    },
+    {
+      "id": "b13",
+      "start": 231.76,
+      "end": 251.951,
+      "title": "CONCLUSION",
+      "subtitle": "Takeaway"
+    }
+  ]
+}

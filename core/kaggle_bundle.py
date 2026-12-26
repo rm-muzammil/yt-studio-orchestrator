@@ -217,7 +217,19 @@ print(f"Saved {wav_path} ({total_dur:.2f}s @ {target_sr}Hz) and {timings_path}")
 # Word alignment on CPU (avoids cuDNN version friction on Kaggle T4)
 print(f"Aligning words with faster-whisper ({whisper_model_name}, cpu/int8)...")
 w_model = WhisperModel(whisper_model_name, device="cpu", compute_type="int8")
-segs, _info = w_model.transcribe(str(wav_path), language="en" if lang_raw.startswith("en") else None, word_timestamps=True, vad_filter=False)
+from math import gcd as _gcd
+if target_sr != 16000:
+    try:
+        from scipy.signal import resample_poly as _resample_poly
+        _g = _gcd(int(target_sr), 16000)
+        _audio_16k = _resample_poly(full_audio, 16000 // _g, int(target_sr) // _g).astype(np.float32)
+    except Exception:
+        _n_out = int(round(len(full_audio) * 16000 / float(target_sr)))
+        _audio_16k = np.interp(np.linspace(0.0, 1.0, _n_out, endpoint=False), np.linspace(0.0, 1.0, len(full_audio), endpoint=False), full_audio).astype(np.float32)
+else:
+    _audio_16k = full_audio
+_audio_16k = np.ascontiguousarray(_audio_16k, dtype=np.float32)
+segs, _info = w_model.transcribe(_audio_16k, language="en" if lang_raw.startswith("en") else None, word_timestamps=True, vad_filter=False)
 words = []
 text_parts = []
 for seg in segs:

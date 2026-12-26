@@ -8,7 +8,7 @@ from core.scene_planner import _extract_plan_dict, generate_scene_plan
 
 
 class _FakeRouter:
-    def __init__(self, responses: list[dict]) -> None:
+    def __init__(self, responses: list[dict[str, Any]]) -> None:
         self._responses = list(responses)
         self.calls = 0
 

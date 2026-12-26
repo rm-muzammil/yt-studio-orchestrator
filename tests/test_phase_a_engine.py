@@ -16,7 +16,7 @@ from core.scene_plan import (
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _sample_beats() -> dict:
+def _sample_beats() -> dict[str, Any]:
     return {
         "beats": [
             {"id": "b01", "start": 0.0, "end": 3.0, "title": "VS", "subtitle": ""},
@@ -32,7 +32,7 @@ def _sample_beats() -> dict:
     }
 
 
-def _sample_plan(fmt: str = "long") -> dict:
+def _sample_plan(fmt: str = "long") -> dict[str, Any]:
     return {
         "schema_version": "1.0",
         "format": fmt,

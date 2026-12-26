@@ -147,7 +147,7 @@ def test_build_command_argv_variants_and_guardrails(tmp_path: Path) -> None:
 
 def test_process_pending_once_lifecycle_and_manual_skip(tmp_path: Path) -> None:
     repo, _, db = _seed_workspace(tmp_path)
-    patches: list[tuple[str, dict]] = []
+    patches: list[tuple[str, dict[str, Any]]] = []
     synced = 0
 
     def fake_http(url: str, *, method: str, token: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:

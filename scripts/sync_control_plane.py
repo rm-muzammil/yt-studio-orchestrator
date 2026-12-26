@@ -14,7 +14,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable
+from typing import cast, Any, Callable
 
 DEFAULT_DB = Path("/mnt/d/media-jobs/_studio/studio.db")
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -429,7 +429,7 @@ def _http_json(url: str, *, method: str, token: str, payload: dict[str, Any] | N
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            return cast(dict[str, Any], json.loads(resp.read().decode("utf-8")))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:500]
         raise SystemExit(f"HTTP {exc.code} from {url}: {detail}") from exc

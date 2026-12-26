@@ -162,6 +162,60 @@ def cmd_prune(args: argparse.Namespace) -> None:
             shutil.rmtree(t) if t.is_dir() else t.unlink()
 
 
+def _load_env_file(env_path: Path) -> None:
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        if k and k not in os.environ:
+            os.environ[k] = v
+
+
+def cmd_plan_scenes(args: argparse.Namespace) -> None:
+    from core.scene_planner import generate_scene_plan, list_available_broll
+
+    _load_env_file(REPO_ROOT / ".env")
+    channel_yaml = Path(args.channel_yaml).resolve()
+    job_dir = Path(args.job_dir).resolve()
+    beats_path = Path(args.beats).resolve()
+    script_path = Path(args.script_plan).resolve() if args.script_plan else (job_dir / "script_plan.json")
+    out_path = Path(args.out).resolve() if args.out else (job_dir / "scene_plan.json")
+
+    channel_cfg = load_channel_yaml(channel_yaml)
+    beats_doc = load_json(beats_path)
+    script_plan = load_json(script_path) if script_path.is_file() else None
+
+    fmt = args.format or (script_plan or {}).get("format") or ""
+    if fmt not in ("long", "short"):
+        total_end = max(float(b["end"]) for b in beats_doc["beats"])
+        fmt = "short" if total_end <= 90.0 else "long"
+
+    broll_files = [] if args.no_broll else list_available_broll(job_dir)
+    plan, meta = generate_scene_plan(
+        beats_doc=beats_doc,
+        channel_cfg=channel_cfg,
+        fmt=fmt,
+        script_plan=script_plan,
+        available_broll=broll_files,
+        role=args.role,
+        channel_slug=str(channel_cfg.get("slug") or channel_yaml.parent.name),
+        episode_slug=job_dir.name,
+        max_attempts=args.max_attempts,
+    )
+    out_path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    update_state(job_dir, "plan_scenes", "ok", f"{out_path.name} ({meta['provider']}/{meta['model']}, attempt={meta['attempts']})")
+    for n in meta.get("sanitize_notes") or []:
+        print(f"[SANITIZE] {n}")
+    for w in meta.get("warnings") or []:
+        print(f"[WARN] {w}")
+    print(f"WROTE: {out_path} | format={fmt} | beats={len(plan['beats'])} | broll={len(plan.get('broll') or [])} | provider={meta['provider']}/{meta['model']} (attempts={meta['attempts']})")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Automated Phase A episode producer.")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -184,6 +238,18 @@ def main() -> None:
     pr.add_argument("--keep-master", required=True)
     pr.add_argument("--apply", action="store_true")
     pr.set_defaults(func=cmd_prune)
+
+    ps = sub.add_parser("plan-scenes", help="Generate validated scene_plan.json from beats + script_plan via LLMRouter.")
+    ps.add_argument("--channel-yaml", required=True)
+    ps.add_argument("--job-dir", required=True)
+    ps.add_argument("--beats", required=True)
+    ps.add_argument("--script-plan", default="")
+    ps.add_argument("--out", default="")
+    ps.add_argument("--format", choices=["long", "short", ""], default="")
+    ps.add_argument("--role", default="script_writer")
+    ps.add_argument("--max-attempts", type=int, default=3)
+    ps.add_argument("--no-broll", action="store_true")
+    ps.set_defaults(func=cmd_plan_scenes)
 
     args = ap.parse_args()
     args.func(args)

@@ -1,89 +1,116 @@
 slug: ilm-decode
-name: "Ilm Decode"
-handle: "@ilmdecodex"
-channel_id: "UCwt1OGsgx_5ywsIBciXo_Sg"
-niche: "science-explainers"
-audience: "curious viewers aged 16-35 interested in physics, tech, and myth-busting"
-language: "en"
-secondary_languages: ["ur"]
+name: Ilm Decode
+handle: '@ilmdecodex'
+channel_id: UCwt1OGsgx_5ywsIBciXo_Sg
+niche: science-explainers
+audience: curious viewers aged 16-35 interested in physics, tech, and myth-busting
+language: en
+secondary_languages:
+- ur
 made_for_kids: false
-renderer: "manim_explainer"
+renderer: manim_explainer
 target_duration_s: 270
-
 paths:
-  job_root: "/mnt/d/media-jobs/ilm-decode"
-  audio_library: "/mnt/d/media-jobs/_audio-library"
-  oauth_token: "channels/ilm-decode/oauth_token.json"
-
+  job_root: /mnt/d/media-jobs/ilm-decode
+  audio_library: /mnt/d/media-jobs/_audio-library
+  oauth_token: channels/ilm-decode/oauth_token.json
 video:
   width: 1920
   height: 1080
   fps: 24
-  broll_scale: 0.80
+  broll_scale: 1.0
   grain: 3
-
 voice:
-  backend: "qwen3_custom"
-  speaker: "Aiden"
-  mode: "single_take"
-
+  backend: qwen3_custom
+  speaker: Aiden
+  mode: single_take
 audio:
-  music_bed: "music/ilm_decode_bed_v1.wav"
+  music_bed: music/ilm_decode_bed_v1.wav
   loudnorm_i: -13.6
-
 captions:
-  mode: "highlight"
-  accent: "amber"
-  font: "Ubuntu Sans"
-
+  mode: highlight
+  accent: amber
+  font: Ubuntu Sans
 theme:
-  bg: "#070B14"
-  surface: "#0F172A"
-  grid: "#1E293B"
-  text: "#F8FAFC"
-  muted: "#CBD5E1"
-  cyan: "#38BDF8"
-  amber: "#F59E0B"
-  green: "#22C55E"
-  red: "#F87171"
-  yellow: "#FDE047"
-
+  bg: '#070B14'
+  surface: '#0F172A'
+  grid: '#1E293B'
+  text: '#F8FAFC'
+  muted: '#CBD5E1'
+  cyan: '#38BDF8'
+  amber: '#F59E0B'
+  green: '#22C55E'
+  red: '#F87171'
+  yellow: '#FDE047'
 style_rules:
-  - "Open 0-8s with high stakes, a paradox, or a vivid mystery plus a clear open loop (never a bare analogy or filler intro)."
-  - "Include a crisp why-watch promise inside the first 15 seconds so viewers know the payoff before setup begins."
-  - "Follow a 5-part arc for long-form (3-6 min): hook -> myth/setup -> mechanism -> real-world/historical proof -> payoff tied back to the hook."
-  - "Keep sentences punchy and natural for spoken TTS; switch visual_directive every 4-8 seconds between real-world B-roll and clean diagrams."
-  - "Verify every physics/engineering claim and number; never exaggerate or invent citations."
-  - "Carve 1-2 self-contained Shorts (under 60s) with their own hook_override and loop_tail that tease the full explainer."
-
+- Open 0-8s with high stakes, a paradox, or a vivid mystery plus a clear open loop
+  (never a bare analogy or filler intro).
+- Include a crisp why-watch promise inside the first 15 seconds so viewers know the
+  payoff before setup begins.
+- 'Follow a 5-part arc for long-form (3-6 min): hook -> myth/setup -> mechanism ->
+  real-world/historical proof -> payoff tied back to the hook.'
+- Keep sentences punchy and natural for spoken TTS; switch visual_directive every
+  4-8 seconds between real-world B-roll and clean diagrams.
+- Verify every physics/engineering claim and number; never exaggerate or invent citations.
+- Carve 1-2 self-contained Shorts (under 60s) with their own hook_override and loop_tail
+  that tease the full explainer.
 profiles:
   long:
-    aspect: "16:9"
+    aspect: '16:9'
     width: 1920
     height: 1080
     fps: 24
     target_duration_s: 270
-    word_range: [480, 920]
-    broll_scale: 0.80
-    tts_mode: "sectioned"
+    word_range:
+    - 480
+    - 920
+    broll_scale: 1.0
+    tts_mode: sectioned
     captions:
-      mode: "highlight"
-      accent: "amber"
-      font: "Ubuntu Sans"
+      mode: highlight
+      accent: amber
+      font: Ubuntu Sans
       font_size: 52
       margin_v: 68
   short:
-    aspect: "9:16"
+    aspect: '9:16'
     width: 1080
     height: 1920
     fps: 24
     target_duration_s: 52
-    word_range: [115, 155]
-    broll_scale: 0.68
-    tts_mode: "single_take"
+    word_range:
+    - 115
+    - 155
+    broll_scale: 1.0
+    tts_mode: single_take
     captions:
-      mode: "highlight"
-      accent: "amber"
-      font: "Ubuntu Sans"
+      mode: highlight
+      accent: amber
+      font: Ubuntu Sans
       font_size: 72
       margin_v: 320
+style_profile:
+  style_version: 2.0-kinetic
+  header_style: left_accent_clean
+  mono_font: Ubuntu Sans Mono
+  broll_scale_default: 1.0
+  caption_safe_y:
+    long: -3.05
+    short: -4.85
+  sfx_map:
+    hook_open: sfx/impact_sub.wav
+    beat_cut: sfx/whoosh_soft.wav
+    reveal: sfx/pop_reveal.wav
+    resolve: sfx/chime_resolve.wav
+    riser: sfx/riser_hook.wav
+    punch: sfx/impact_sub.wav
+  intensity_defaults:
+    hook_voice_boost_lin: 0.08
+    base_bed: 0.17
+    hook_boost: 0.09
+    mid_boost: 0.07
+    outro_boost: 0.11
+  guardrails:
+    lock_hollow_fill_zero: true
+    sequential_fade_indicate: true
+    assert_safe_zone: true

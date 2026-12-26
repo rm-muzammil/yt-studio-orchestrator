@@ -1,47 +1,63 @@
-# Copy this folder to channels/<your-slug>/channel.yaml to add a new channel.
-# Folders starting with "_" are ignored by `studio_cli.py init`.
 slug: example-channel
-name: "Example Channel"
-niche: "kids-learning"            # e.g. dev-career, kids-learning, history-shorts
-audience: "kids aged 5-8"
-language: "en"
+name: Example Channel
+niche: kids-learning
+audience: kids aged 5-8
+language: en
 secondary_languages: []
-made_for_kids: true               # true enforces strict COPPA/age-safe prompting + upload flag
-renderer: "html_2d_story"         # e.g. manim_explainer | threejs_stage | html_2d_story
+made_for_kids: true
+renderer: html_2d_story
 target_duration_s: 90
-
 paths:
-  job_root: "/mnt/d/media-jobs/example-channel"
-  audio_library: "/mnt/d/media-jobs/_audio-library"
-  oauth_token: "channels/example-channel/oauth_token.json"
-
+  job_root: /mnt/d/media-jobs/example-channel
+  audio_library: /mnt/d/media-jobs/_audio-library
+  oauth_token: channels/example-channel/oauth_token.json
 video:
   width: 1920
   height: 1080
   fps: 24
   broll_scale: 0.85
   grain: 0
-
 voice:
-  backend: "qwen3_custom"
-  speaker: "Aiden"
-  mode: "single_take"
-
+  backend: qwen3_custom
+  speaker: Aiden
+  mode: single_take
 audio:
-  music_bed: "music/gentle_bed_v1.wav"
+  music_bed: music/gentle_bed_v1.wav
   loudnorm_i: -14.0
-
 captions:
-  mode: "highlight"
-  accent: "yellow"
-  font: "DejaVu Sans"
-
+  mode: highlight
+  accent: yellow
+  font: DejaVu Sans
 theme:
-  bg: "#0F172A"
-  text: "#F8FAFC"
-  accent: "#FDE047"
-
+  bg: '#0F172A'
+  text: '#F8FAFC'
+  accent: '#FDE047'
 style_rules:
-  - "Use simple, warm, age-appropriate vocabulary and gentle pacing."
-  - "Avoid scary imagery, sarcasm, or adult themes."
-  - "End with a positive recap question or learning takeaway."
+- Use simple, warm, age-appropriate vocabulary and gentle pacing.
+- Avoid scary imagery, sarcasm, or adult themes.
+- End with a positive recap question or learning takeaway.
+style_profile:
+  style_version: 1.0-base
+  header_style: left_accent_clean
+  mono_font: DejaVu Sans Mono
+  broll_scale_default: 1.0
+  caption_safe_y:
+    long: -3.05
+    short: -4.85
+  sfx_map:
+    hook_open: sfx/impact_sub.wav
+    beat_cut: sfx/whoosh_soft.wav
+    reveal: sfx/pop_reveal.wav
+    resolve: sfx/chime_resolve.wav
+    riser: sfx/riser_hook.wav
+    punch: sfx/impact_sub.wav
+  intensity_defaults:
+    hook_voice_boost_lin: 0.06
+    base_bed: 0.16
+    hook_boost: 0.08
+    mid_boost: 0.06
+    outro_boost: 0.1
+  guardrails:
+    lock_hollow_fill_zero: true
+    sequential_fade_indicate: true
+    assert_safe_zone: true

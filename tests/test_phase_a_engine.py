@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from core.manifest import sha256_file, update_state, write_manifest
 from core.scene_plan import (

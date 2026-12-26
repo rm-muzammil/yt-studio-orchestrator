@@ -124,11 +124,11 @@ def list_channels() -> list[dict[str, Any]]:
     root = STUDIO_ROOT / "channels"
     out: list[dict[str, Any]] = []
     if not root.is_dir():
-        return cast(dict[str, Any], out)
+        return cast(list[dict[str, Any]], out)
     for cfg_path in sorted(root.glob("*/channel.yaml")):
         if cfg_path.parent.name.startswith("_"):
             continue
         data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
         data["_config_path"] = str(cfg_path)
         out.append(_expand_env(data))
-    return cast(dict[str, Any], out)
+    return cast(list[dict[str, Any]], out)

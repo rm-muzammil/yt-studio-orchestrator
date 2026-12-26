@@ -12,7 +12,7 @@ class _FakeRouter:
         self._responses = list(responses)
         self.calls = 0
 
-    def complete(self, role, messages, **kwargs):
+    def complete(self, role: str, messages: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
         res = self._responses[self.calls]
         self.calls += 1
         return res

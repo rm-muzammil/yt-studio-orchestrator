@@ -1,4 +1,4 @@
-import { desc } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { getDb, hasDatabaseUrl } from "@/db";
 import { channels, episodes, jobCommands, llmCalls, manifests, topicQueue } from "@/db/schema";
 
@@ -43,13 +43,23 @@ export default async function DashboardPage() {
     db.select().from(channels),
     db.select().from(episodes).orderBy(desc(episodes.updatedAt)),
     db.select().from(manifests),
-    db.select().from(topicQueue).orderBy(desc(topicQueue.score)).limit(12),
+    db
+      .select()
+      .from(topicQueue)
+      .where(eq(topicQueue.status, "queued"))
+      .orderBy(desc(topicQueue.score))
+      .limit(12),
     db.select().from(llmCalls).orderBy(desc(llmCalls.localId)).limit(50),
     db.select().from(jobCommands).orderBy(desc(jobCommands.id)).limit(15),
   ]);
 
   const manifestByEp = new Map(mfRows.map((m) => [m.episodeId, m]));
-  const failedCalls = callRows.filter((c) => c.status !== "ok").length;
+  const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+  const errorCalls = callRows.filter((c) => c.status !== "ok");
+  const recentErrors24h = errorCalls.filter((c) => {
+    const ts = Date.parse(c.createdAt);
+    return Number.isFinite(ts) && ts >= cutoff24h;
+  }).length;
 
   return (
     <main className="mx-auto max-w-6xl space-y-8 px-6 py-10">
@@ -60,7 +70,7 @@ export default async function DashboardPage() {
           </p>
           <h1 className="mt-1 text-2xl font-bold text-white">Studio Control Plane</h1>
         </div>
-        <div className="flex gap-3 text-xs text-slate-300">
+        <div className="flex flex-wrap gap-3 text-xs text-slate-300">
           <span className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5">
             Channels: <strong className="text-white">{chRows.length}</strong>
           </span>
@@ -71,13 +81,21 @@ export default async function DashboardPage() {
             Manifests: <strong className="text-white">{mfRows.length}</strong>
           </span>
           <span className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5">
-            LLM Errors (last 50): <strong className={failedCalls ? "text-rose-300" : "text-emerald-300"}>{failedCalls}</strong>
+            LLM Errors (24h):{" "}
+            <strong className={recentErrors24h ? "text-rose-300" : "text-emerald-300"}>
+              {recentErrors24h}
+            </strong>
+            <span className="ml-1.5 text-slate-400">
+              ({errorCalls.length} in last {callRows.length})
+            </span>
           </span>
         </div>
       </header>
 
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">Episodes & Manifest Lineage</h2>
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+          Episodes & Manifest Lineage
+        </h2>
         <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/60">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
@@ -131,7 +149,9 @@ export default async function DashboardPage() {
 
       <div className="grid gap-6 md:grid-cols-2">
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">Top Topic Queue</h2>
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+            Top Topic Queue · Queued
+          </h2>
           <div className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-900/60">
             {topicRows.map((t) => (
               <div key={t.localId} className="flex items-start justify-between gap-3 px-4 py-3">
@@ -145,13 +165,15 @@ export default async function DashboardPage() {
               </div>
             ))}
             {topicRows.length === 0 && (
-              <p className="px-4 py-6 text-center text-xs text-slate-400">Queue empty.</p>
+              <p className="px-4 py-6 text-center text-xs text-slate-400">No queued topics.</p>
             )}
           </div>
         </section>
 
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">Recent Worker Commands</h2>
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
+            Recent Worker Commands
+          </h2>
           <div className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-900/60">
             {cmdRows.map((c) => (
               <div key={c.id} className="flex items-center justify-between gap-3 px-4 py-3">

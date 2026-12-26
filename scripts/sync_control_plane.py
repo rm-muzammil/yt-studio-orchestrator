@@ -168,6 +168,9 @@ def _http_json(url: str, *, method: str, token: str, payload: dict[str, Any] | N
         "Authorization": f"Bearer {token}",
         "Accept": "application/json",
     }
+    bypass = os.environ.get("VERCEL_AUTOMATION_BYPASS_SECRET", "").strip()
+    if bypass:
+        headers["x-vercel-protection-bypass"] = bypass
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)

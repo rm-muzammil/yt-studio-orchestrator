@@ -4,6 +4,7 @@ import json
 import sqlite3
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -58,7 +59,7 @@ def _seed_workspace(tmp_path: Path) -> tuple[Path, Path, Path]:
     return repo, job_dir, db
 
 
-def test_collect_payload_reads_sqlite_and_manifest(tmp_path: Path):
+def test_collect_payload_reads_sqlite_and_manifest(tmp_path: Path) -> None:
     _, _, db = _seed_workspace(tmp_path)
     out = collect_payload(db)
     assert len(out["channels"]) == 1
@@ -70,7 +71,7 @@ def test_collect_payload_reads_sqlite_and_manifest(tmp_path: Path):
     assert out["topic_queue"][0]["local_id"] == 1
 
 
-def test_build_command_argv_variants_and_guardrails(tmp_path: Path):
+def test_build_command_argv_variants_and_guardrails(tmp_path: Path) -> None:
     repo, _job_dir, db = _seed_workspace(tmp_path)
     smoke_argv, smoke_t = build_command_argv(
         {
@@ -144,12 +145,12 @@ def test_build_command_argv_variants_and_guardrails(tmp_path: Path):
         )
 
 
-def test_process_pending_once_lifecycle_and_manual_skip(tmp_path: Path):
+def test_process_pending_once_lifecycle_and_manual_skip(tmp_path: Path) -> None:
     repo, _, db = _seed_workspace(tmp_path)
     patches: list[tuple[str, dict]] = []
     synced = 0
 
-    def fake_http(url: str, *, method: str, token: str, payload: dict | None = None):
+    def fake_http(url: str, *, method: str, token: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         if method == "GET":
             return {
                 "ok": True,
@@ -184,11 +185,11 @@ def test_process_pending_once_lifecycle_and_manual_skip(tmp_path: Path):
         patches.append((url, payload or {}))
         return {"ok": True}
 
-    def fake_runner(argv, **kwargs):
+    def fake_runner(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         assert kwargs.get("shell") is False
         return subprocess.CompletedProcess(argv, 0, stdout="DONE: episode_smoke_worker.mp4\n", stderr="")
 
-    def fake_sync():
+    def fake_sync() -> dict[str, Any]:
         nonlocal synced
         synced += 1
         return {"ok": True}

@@ -1,7 +1,7 @@
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import cast, Any
 import yaml
 
 STUDIO_ROOT = Path(__file__).resolve().parent.parent
@@ -45,7 +45,7 @@ def load_models_config() -> dict[str, Any]:
     load_env()
     cfg_path = STUDIO_ROOT / "config" / "models.yaml"
     data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
-    return _expand_env(data)
+    return cast(dict[str, Any], _expand_env(data))
 
 
 def load_channel(slug: str) -> dict[str, Any]:
@@ -55,7 +55,7 @@ def load_channel(slug: str) -> dict[str, Any]:
         raise FileNotFoundError(f"Channel config not found: {cfg_path}")
     data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     data["_config_path"] = str(cfg_path)
-    return _expand_env(data)
+    return cast(dict[str, Any], _expand_env(data))
 
 
 def get_profile(ch: dict[str, Any], fmt: str = "long") -> dict[str, Any]:
@@ -102,7 +102,7 @@ def get_profile(ch: dict[str, Any], fmt: str = "long") -> dict[str, Any]:
         merged_caps.setdefault("font_size", 52)
         merged_caps.setdefault("margin_v", 68)
 
-    return {
+    return cast(dict[str, Any], {
         "format": fmt,
         "aspect": str(p.get("aspect", "9:16" if height > width else "16:9")),
         "width": width,
@@ -116,7 +116,7 @@ def get_profile(ch: dict[str, Any], fmt: str = "long") -> dict[str, Any]:
         "voice": voice,
         "audio": audio,
         "captions": merged_caps,
-    }
+    })
 
 
 def list_channels() -> list[dict[str, Any]]:
@@ -124,11 +124,11 @@ def list_channels() -> list[dict[str, Any]]:
     root = STUDIO_ROOT / "channels"
     out: list[dict[str, Any]] = []
     if not root.is_dir():
-        return out
+        return cast(dict[str, Any], out)
     for cfg_path in sorted(root.glob("*/channel.yaml")):
         if cfg_path.parent.name.startswith("_"):
             continue
         data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
         data["_config_path"] = str(cfg_path)
         out.append(_expand_env(data))
-    return out
+    return cast(dict[str, Any], out)

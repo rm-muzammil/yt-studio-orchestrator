@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import cast, Any
 
 import yaml
 
@@ -46,7 +46,7 @@ _WORD_CLEAN_RE = re.compile(r"[^a-z0-9]+")
 
 
 def load_channel_yaml(path: str | Path) -> dict[str, Any]:
-    return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    return cast(dict[str, Any], yaml.safe_load(Path(path).read_text(encoding="utf-8")))
 
 
 def _norm_token(word: str) -> str:
@@ -139,7 +139,7 @@ def validate_scene_plan(
     if beats_doc and isinstance(beats_doc.get("beats"), list):
         beats_by_id = {str(b["id"]): b for b in beats_doc["beats"]}
 
-    sfx_map = {}
+    sfx_map: dict[str, str] = {}
     if channel_cfg:
         sfx_map = (channel_cfg.get("style_profile") or {}).get("sfx_map") or {}
 
@@ -322,7 +322,7 @@ def build_composite_plan(
 
     broll_scale = float(profile.get("broll_scale", style.get("broll_scale_default", 1.0)))
 
-    return {
+    return cast(dict[str, Any], {
         "manim_video_rel": manim_video_rel,
         "voice_wav_rel": voice_wav_rel,
         "captions_ass_rel": captions_ass_rel,
@@ -344,8 +344,8 @@ def build_composite_plan(
         "mute_windows": list(scene_plan.get("mute_windows") or []),
         "broll": broll_list,
         "sfx": sfx_list,
-    }
+    })
 
 
 def load_json(path: str | Path) -> dict[str, Any]:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return cast(dict[str, Any], json.loads(Path(path).read_text(encoding="utf-8")))

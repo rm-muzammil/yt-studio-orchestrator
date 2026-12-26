@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from core.scene_plan import load_channel_yaml, validate_scene_plan
 from core.scene_planner import _extract_plan_dict, generate_scene_plan
 
 
 class _FakeRouter:
-    def __init__(self, responses: list[dict]):
+    def __init__(self, responses: list[dict]) -> None:
         self._responses = list(responses)
         self.calls = 0
 
@@ -17,7 +18,7 @@ class _FakeRouter:
         return res
 
 
-def _beats():
+def _beats() -> dict[str, Any]:
     return {
         "beats": [
             {"id": "b01", "start": 0.0, "end": 6.0, "title": "HOOK", "subtitle": ""},
@@ -26,14 +27,14 @@ def _beats():
     }
 
 
-def test_extract_plan_dict_shapes():
+def test_extract_plan_dict_shapes() -> None:
     sample = {"schema_version": "1.0", "format": "short", "beats": []}
     assert _extract_plan_dict({"data": sample}) == sample
     assert _extract_plan_dict({"json": sample}) == sample
     assert _extract_plan_dict({"text": f"```json\n{json.dumps(sample)}\n```"}) == sample
 
 
-def test_generate_scene_plan_retries_and_sanitizes_broll():
+def test_generate_scene_plan_retries_and_sanitizes_broll() -> None:
     cfg = load_channel_yaml("channels/ilm-decode/channel.yaml")
     bad_first = {
         "provider": "fake",
@@ -94,7 +95,7 @@ def test_generate_scene_plan_retries_and_sanitizes_broll():
     assert errors == []
 
 
-def test_auto_sfx_events_filtered_from_prompt_and_sanitized():
+def test_auto_sfx_events_filtered_from_prompt_and_sanitized() -> None:
     from core.scene_planner import _build_messages
 
     cfg = load_channel_yaml("channels/ilm-decode/channel.yaml")

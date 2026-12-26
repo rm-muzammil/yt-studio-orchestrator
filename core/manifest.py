@@ -7,7 +7,7 @@ import json
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import cast, Any
 
 
 def sha256_file(path: str | Path | None) -> str:
@@ -38,7 +38,7 @@ def git_head_sha(repo_root: str | Path) -> str:
 def probe_media(path: str | Path) -> dict[str, Any]:
     p = Path(path)
     if not p.is_file():
-        return {"exists": False}
+        return cast(dict[str, Any], {"exists": False})
     try:
         raw = subprocess.check_output(
             [
@@ -55,9 +55,9 @@ def probe_media(path: str | Path) -> dict[str, Any]:
         )
         data = json.loads(raw)
         data["exists"] = True
-        return data
+        return cast(dict[str, Any], data)
     except Exception as exc:
-        return {"exists": True, "probe_error": str(exc)}
+        return cast(dict[str, Any], {"exists": True, "probe_error": str(exc)})
 
 
 def write_manifest(

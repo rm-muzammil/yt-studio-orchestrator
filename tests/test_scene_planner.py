@@ -92,3 +92,65 @@ def test_generate_scene_plan_retries_and_sanitizes_broll():
     assert any("hallucinated.png" in n for n in meta["sanitize_notes"])
     errors, _ = validate_scene_plan(plan, _beats(), cfg)
     assert errors == []
+
+
+def test_auto_sfx_events_filtered_from_prompt_and_sanitized():
+    from core.scene_planner import _build_messages
+
+    cfg = load_channel_yaml("channels/ilm-decode/channel.yaml")
+    msgs = _build_messages(
+        fmt="short",
+        beats_doc=_beats(),
+        script_plan=None,
+        channel_cfg=cfg,
+        available_broll=[],
+    )
+    payload = json.loads(msgs[1]["content"].split("PLAN THIS EPISODE:\n", 1)[1])
+    assert "hook_open" not in payload["allowed_sfx_events"]
+    assert "beat_cut" not in payload["allowed_sfx_events"]
+
+    router = _FakeRouter([
+        {
+            "provider": "fake",
+            "model": "m1",
+            "json": {
+                "schema_version": "1.0",
+                "format": "short",
+                "beats": [
+                    {
+                        "id": "b01",
+                        "archetype": "vs_compare",
+                        "accent": "hot",
+                        "params": {
+                            "left": {"label": "HOT", "color": "hot", "steam": True},
+                            "right": {"label": "COLD", "color": "cold", "frost": True},
+                            "badge": "TEST",
+                            "verdict": "EDGE",
+                        },
+                        "sfx": [
+                            {"event": "hook_open", "frac": 0.3},
+                            {"event": "reveal", "frac": 0.5},
+                        ],
+                    },
+                    {
+                        "id": "b02",
+                        "archetype": "mechanism_flow",
+                        "accent": "amber",
+                        "params": {"source_label": "CUP", "steps": ["Steam", "Cool"]},
+                        "sfx": [{"event": "beat_cut", "frac": 0.2}],
+                    },
+                ],
+            },
+        }
+    ])
+    plan, meta = generate_scene_plan(
+        beats_doc=_beats(),
+        channel_cfg=cfg,
+        fmt="short",
+        available_broll=[],
+        router=router,
+    )
+    assert plan["beats"][0]["sfx"] == [{"event": "reveal", "frac": 0.5}]
+    assert plan["beats"][1]["sfx"] == []
+    assert any("hook_open" in n for n in meta["sanitize_notes"])
+    assert any("beat_cut" in n for n in meta["sanitize_notes"])

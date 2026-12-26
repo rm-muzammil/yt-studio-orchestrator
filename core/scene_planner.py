@@ -9,6 +9,7 @@ from core.llm_router import LLMRouter, extract_json
 from core.scene_plan import SEMANTIC_COLORS, validate_scene_plan
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov"}
+AUTO_SFX_EVENTS = frozenset({"hook_open", "beat_cut"})
 
 ARCHETYPE_SPEC = """
 Use ONLY these 9 built-in kinetic archetypes (never custom_scene). Keep labels concise (2-4 words / <=22 chars) so pills never overflow.
@@ -125,8 +126,17 @@ def _sanitize_plan(
         item = dict(entry)
         if "id" in item:
             item["id"] = str(item["id"]).strip()
-        if "sfx" in item and item["sfx"] is None:
+        raw_sfx = item.get("sfx")
+        if "sfx" in item and raw_sfx is None:
             item["sfx"] = []
+        elif isinstance(raw_sfx, list):
+            kept_sfx = []
+            for ev in raw_sfx:
+                if isinstance(ev, dict) and str(ev.get("event", "")).strip() in AUTO_SFX_EVENTS:
+                    notes.append(f"dropped auto-inserted sfx {ev.get('event')!r} on beat {item.get('id', '?')}")
+                    continue
+                kept_sfx.append(ev)
+            item["sfx"] = kept_sfx
         beats_out.append(item)
     plan["beats"] = beats_out
 
@@ -172,7 +182,7 @@ def _build_messages(
     available_broll: list[str],
 ) -> list[dict[str, str]]:
     sfx_map = (channel_cfg.get("style_profile") or {}).get("sfx_map") or {}
-    sfx_keys = sorted(sfx_map.keys())
+    sfx_keys = sorted(k for k in sfx_map.keys() if k not in AUTO_SFX_EVENTS)
     sp_beats = {str(b.get("id")): b for b in ((script_plan or {}).get("beats") or []) if isinstance(b, dict)}
 
     beat_rows = []

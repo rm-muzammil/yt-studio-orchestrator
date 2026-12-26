@@ -1,4 +1,5 @@
 import { desc, eq } from "drizzle-orm";
+import { CommandButtons } from "@/components/command-buttons";
 import { getDb, hasDatabaseUrl } from "@/db";
 import { channels, episodes, jobCommands, llmCalls, manifests, topicQueue } from "@/db/schema";
 
@@ -106,6 +107,7 @@ export default async function DashboardPage() {
                 <th className="px-4 py-3">Commit</th>
                 <th className="px-4 py-3">Duration</th>
                 <th className="px-4 py-3">YouTube</th>
+                <th className="px-4 py-3">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
@@ -132,12 +134,19 @@ export default async function DashboardPage() {
                     <td className="px-4 py-3 font-mono text-xs text-cyan-300">
                       {ep.youtubeVideoId || "—"}
                     </td>
+                    <td className="px-4 py-3">
+                      <CommandButtons
+                        channelSlug={ep.channelSlug}
+                        episodeSlug={ep.episodeSlug}
+                        episodeId={ep.id}
+                      />
+                    </td>
                   </tr>
                 );
               })}
               {epRows.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
                     No episodes synced yet. Run <code>scripts/sync_control_plane.py push</code>.
                   </td>
                 </tr>

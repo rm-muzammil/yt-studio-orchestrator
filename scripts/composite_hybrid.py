@@ -280,7 +280,12 @@ def main() -> None:
         if grain > 0:
             tail.append(f"noise=alls={grain}:allf=t+u")
         if active_ass:
-            fonts_opt = ":fontsdir=/fonts" if Path("/usr/share/fonts").is_dir() else ""
+            if Path("/usr/share/fonts/truetype/ubuntu").is_dir():
+                fonts_opt = ":fontsdir=/fonts/truetype/ubuntu"
+            elif Path("/usr/share/fonts").is_dir():
+                fonts_opt = ":fontsdir=/fonts"
+            else:
+                fonts_opt = ""
             tail.append(f"ass=/work/{active_ass}{fonts_opt}")
         tail.append("format=yuv420p")
         fc.append(f"[{cur_v}]{','.join(tail)}[vout]")

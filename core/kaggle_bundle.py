@@ -817,10 +817,14 @@ def run_kaggle_job(
         "kernel_type": "script",
         "is_private": True,
         "enable_gpu": True,
+        "enable_tpu": False,
         "enable_internet": True,
+        "keywords": [],
         "dataset_sources": [dataset_ref],
         "competition_sources": [],
         "kernel_sources": [],
+        "model_sources": [],
+        "machine_shape": "NvidiaTeslaT4",
     }, indent=2) + "\n", encoding="utf-8")
 
     def _is_transient_net_err(msg: str) -> bool:
@@ -888,7 +892,12 @@ def run_kaggle_job(
             break
         if any(tok in low for tok in ("error", "failed", "cancel")):
             out_dir.mkdir(parents=True, exist_ok=True)
-            raise RuntimeError(f"Kaggle kernel {kernel_ref} failed: {status_out}")
+            logs_tail = ""
+            try:
+                logs_tail = _run(["kernels", "logs", kernel_ref], kernel_dir)[-2500:]
+            except RuntimeError as log_exc:
+                logs_tail = f"(could not fetch logs: {log_exc})"
+            raise RuntimeError(f"Kaggle kernel {kernel_ref} failed: {status_out}\n--- kernel logs (tail) ---\n{logs_tail}")
         if time.monotonic() >= deadline:
             raise TimeoutError(f"Timed out after {timeout_s}s waiting for {kernel_ref} (last: {status_out})")
         time.sleep(max(5, poll_interval_s))

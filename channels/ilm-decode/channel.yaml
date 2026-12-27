@@ -116,7 +116,7 @@ style_profile:
     assert_safe_zone: true
 
 publishing:
-  mode: draft
+  mode: scheduled
   long_per_week: 2
   days_utc: [wed, sun]
   time_utc: "14:00"

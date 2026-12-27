@@ -612,13 +612,18 @@ def import_kaggle_bundle(
 
 
 def _kaggle_auth_ready() -> tuple[bool, str]:
+    import os
     cred_path = Path.home() / ".kaggle" / "kaggle.json"
     if cred_path.is_file():
         return True, str(cred_path)
-    import os
+    token_path = Path.home() / ".kaggle" / "access_token"
+    if token_path.is_file() and token_path.read_text(encoding="utf-8").strip():
+        return True, str(token_path)
+    if os.environ.get("KAGGLE_API_TOKEN"):
+        return True, "env:KAGGLE_API_TOKEN"
     if os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY"):
         return True, "env:KAGGLE_USERNAME/KAGGLE_KEY"
-    return False, f"Missing {cred_path} and KAGGLE_USERNAME/KAGGLE_KEY env vars."
+    return False, f"Missing {cred_path}, {token_path}, or KAGGLE_* env vars."
 
 
 def _kaggle_cli_cmd() -> list[str]:
@@ -691,7 +696,15 @@ def run_kaggle_job(
     if not username and cred_file.is_file():
         username = str(json.loads(cred_file.read_text(encoding="utf-8")).get("username", "")).strip()
     if not username:
-        raise RuntimeError("Could not determine Kaggle username from ~/.kaggle/kaggle.json or KAGGLE_USERNAME.")
+        probe_user = subprocess.run(cli + ["config", "view"], capture_output=True, text=True, check=False)
+        for line in (probe_user.stdout or "").splitlines():
+            if "username" in line.lower() and ":" in line:
+                val = line.split(":", 1)[1].strip()
+                if val and val.lower() not in ("none", "null"):
+                    username = val
+                    break
+    if not username:
+        raise RuntimeError("Set KAGGLE_USERNAME (or add username to ~/.kaggle/kaggle.json) for dataset/kernel refs.")
 
     dataset_ref = f"{username}/{ds_slug}"
     kernel_ref = f"{username}/{kn_slug}"

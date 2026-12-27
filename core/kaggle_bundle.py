@@ -634,6 +634,76 @@ def _kaggle_cli_cmd() -> list[str]:
     return [sys.executable, "-m", "kaggle"]
 
 
+_KAGGLE_WRAPPER_PY = """import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+WORK = Path("/kaggle/working") if Path("/kaggle/working").is_dir() else Path.cwd()
+WORK.mkdir(parents=True, exist_ok=True)
+INPUT_ROOT = Path("/kaggle/input")
+
+def find_file(name: str) -> Path:
+    for base in (WORK, Path.cwd()):
+        cand = base / name
+        if cand.is_file():
+            return cand
+    if INPUT_ROOT.is_dir():
+        matches = sorted(INPUT_ROOT.rglob(name))
+        if matches:
+            return matches[0]
+    found = sorted(str(x) for x in INPUT_ROOT.rglob("*"))[:50] if INPUT_ROOT.is_dir() else []
+    raise FileNotFoundError(f"{name} not found in {WORK} or /kaggle/input. Saw: {found}")
+
+def sh(cmd: list[str], *, check: bool = True) -> int:
+    print(f"[run_bundle] $ {' '.join(cmd)}", flush=True)
+    proc = subprocess.run(cmd, cwd=str(WORK), check=False)
+    if check and proc.returncode != 0:
+        raise RuntimeError(f"Command failed (rc={proc.returncode}): {' '.join(cmd)}")
+    return proc.returncode
+
+manifest_src = find_file("kaggle_manifest.json")
+tts_src = find_file("generate_voice_tts.py")
+art_src = find_file("generate_hero_art.py")
+
+if manifest_src.resolve() != (WORK / "kaggle_manifest.json").resolve():
+    shutil.copy2(manifest_src, WORK / "kaggle_manifest.json")
+
+# Step 1: Notebook A (Qwen3-TTS + Faster-Whisper) in isolated child process
+print("[run_bundle] === Step 1/2: Voice TTS + Timestamps ===", flush=True)
+sh([
+    sys.executable, "-m", "pip", "install", "-q",
+    "qwen-tts==0.1.1", "transformers==4.57.3", "accelerate==1.12.0",
+    "soundfile", "faster-whisper",
+])
+sh([sys.executable, str(tts_src)])
+
+# Step 2: Notebook B (SDXL Hero Art) in a fresh process (VRAM freed after Step 1)
+print("[run_bundle] === Step 2/2: SDXL Hero Art ===", flush=True)
+probe_rc = sh([
+    sys.executable, "-c",
+    "from diffusers import DPMSolverMultistepScheduler, StableDiffusionXLPipeline; from PIL import Image; print('diffusers probe OK')",
+], check=False)
+upgraded_art = False
+if probe_rc != 0:
+    print("[run_bundle] diffusers probe failed; upgrading art stack...", flush=True)
+    sh([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "diffusers", "huggingface-hub", "accelerate", "pillow"])
+    upgraded_art = True
+
+art_rc = sh([sys.executable, str(art_src)], check=False)
+if art_rc != 0 and not upgraded_art:
+    print("[run_bundle] hero art failed under qwen-tts pins; upgrading art stack & retrying once...", flush=True)
+    sh([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "diffusers", "huggingface-hub", "accelerate", "pillow"])
+    sh([sys.executable, str(art_src)])
+elif art_rc != 0:
+    raise RuntimeError(f"generate_hero_art.py failed (rc={art_rc}) even after upgrading art stack")
+
+outputs = sorted(x.name for x in WORK.iterdir() if x.is_file())
+print(f"[run_bundle] DONE. Working dir files: {outputs}", flush=True)
+"""
+
+
 def run_kaggle_job(
     channel_slug: str,
     episode_slug: str,
@@ -646,15 +716,20 @@ def run_kaggle_job(
     dry_run: bool = False,
     skip_import: bool = False,
     run_rethumb: bool = False,
+    update_dataset: bool = False,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
     import json, os, re, subprocess, time
+
+    def _log(msg: str) -> None:
+        print(f"[run-kaggle {time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
     db = init_db(db_path)
     ch = load_channel(channel_slug)
     upsert_channel(ch, db_path=db)
     job_dir, _ = resolve_job_dir(ch, channel_slug, episode_slug, db_path=db)
     bundle_dir = job_dir / "kaggle_bundle"
+    kernel_dir = job_dir / "kaggle_kernel"
 
     if not bundle_dir.is_dir() and not dry_run:
         export_kaggle_bundle(channel_slug, episode_slug, fmt=fmt, db_path=db)
@@ -666,11 +741,15 @@ def run_kaggle_job(
     auth_ok, auth_src = _kaggle_auth_ready()
     out_dir = job_dir / "kaggle_out"
 
+    # Syntax-check generated wrapper locally every time
+    compile(_KAGGLE_WRAPPER_PY, "run_bundle.py", "exec")
+
     plan = {
         "channel": channel_slug,
         "episode": episode_slug,
         "format": fmt,
         "bundle_dir": str(bundle_dir),
+        "kernel_dir": str(kernel_dir),
         "dataset_slug": ds_slug,
         "kernel_slug": kn_slug,
         "out_dir": str(out_dir),
@@ -684,13 +763,11 @@ def run_kaggle_job(
     if not auth_ok:
         raise RuntimeError(f"Kaggle auth not configured: {auth_src}")
 
-    # Verify kaggle module/CLI is callable
     cli = _kaggle_cli_cmd()
     probe = subprocess.run(cli + ["--version"], capture_output=True, text=True, check=False)
     if probe.returncode != 0:
         raise RuntimeError(f"Kaggle CLI unavailable ({probe.stderr.strip() or probe.stdout.strip()}). Install `kaggle` in .venv.")
 
-    # Resolve Kaggle username from ~/.kaggle/kaggle.json or env
     username = os.environ.get("KAGGLE_USERNAME", "")
     cred_file = Path.home() / ".kaggle" / "kaggle.json"
     if not username and cred_file.is_file():
@@ -709,68 +786,89 @@ def run_kaggle_job(
     dataset_ref = f"{username}/{ds_slug}"
     kernel_ref = f"{username}/{kn_slug}"
 
-    # Stage metadata files inside bundle_dir
-    ds_meta = bundle_dir / "dataset-metadata.json"
-    if not ds_meta.is_file():
-        ds_meta.write_text(json.dumps({
-            "title": ds_slug,
-            "id": dataset_ref,
-            "licenses": [{"name": "CC0-1.0"}],
-        }, indent=2) + "\n", encoding="utf-8")
-
-    kn_meta = bundle_dir / "kernel-metadata.json"
-    if not kn_meta.is_file():
-        entry = "generate_voice_tts.py" if (bundle_dir / "generate_voice_tts.py").is_file() else "generate_hero_art.py"
-        kn_meta.write_text(json.dumps({
-            "id": kernel_ref,
-            "title": kn_slug,
-            "code_file": entry,
-            "language": "python",
-            "kernel_type": "script",
-            "is_private": "true",
-            "enable_gpu": "true",
-            "enable_internet": "true",
-            "dataset_sources": [dataset_ref],
-            "competition_sources": [],
-            "kernel_sources": [],
-        }, indent=2) + "\n", encoding="utf-8")
-
-    def _run(args: list[str]) -> str:
-        proc = subprocess.run(cli + args, cwd=str(bundle_dir), capture_output=True, text=True, check=False)
-        out = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    def _run(args: list[str], cwd: Path) -> str:
+        proc = subprocess.run(cli + args, cwd=str(cwd), capture_output=True, text=True, check=False)
+        out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
         if proc.returncode != 0:
-            raise RuntimeError(f"kaggle {' '.join(args)} failed (rc={proc.returncode}): {out.strip()}")
-        return out.strip()
+            raise RuntimeError(f"kaggle {' '.join(args)} failed (rc={proc.returncode}): {out}")
+        return out
 
-    # Push or version dataset
+    # Clean stray kernel metadata from bundle_dir so the dataset stays pure
+    stray_km = bundle_dir / "kernel-metadata.json"
+    if stray_km.is_file():
+        stray_km.unlink()
+
+    ds_meta = bundle_dir / "dataset-metadata.json"
+    ds_meta.write_text(json.dumps({
+        "title": ds_slug,
+        "id": dataset_ref,
+        "licenses": [{"name": "CC0-1.0"}],
+    }, indent=2) + "\n", encoding="utf-8")
+
+    # Stage wrapper + metadata inside dedicated kernel_dir
+    kernel_dir.mkdir(parents=True, exist_ok=True)
+    (kernel_dir / "run_bundle.py").write_text(_KAGGLE_WRAPPER_PY, encoding="utf-8")
+    (kernel_dir / "kernel-metadata.json").write_text(json.dumps({
+        "id": kernel_ref,
+        "title": kn_slug,
+        "code_file": "run_bundle.py",
+        "language": "python",
+        "kernel_type": "script",
+        "is_private": True,
+        "enable_gpu": True,
+        "enable_internet": True,
+        "dataset_sources": [dataset_ref],
+        "competition_sources": [],
+        "kernel_sources": [],
+    }, indent=2) + "\n", encoding="utf-8")
+
+    # 1/4 Dataset create or skip/version
+    ds_ready = False
     try:
-        _run(["datasets", "status", dataset_ref])
-        _run(["datasets", "version", "-p", ".", "-m", f"update {episode_slug}", "--dir-mode", "zip"])
+        ds_status = _run(["datasets", "status", dataset_ref], bundle_dir).lower()
+        ds_ready = "ready" in ds_status
+        _log(f"dataset {dataset_ref}: {ds_status}")
     except RuntimeError:
-        _run(["datasets", "create", "-p", ".", "--dir-mode", "zip"])
+        _log(f"creating dataset {dataset_ref}...")
+        _run(["datasets", "create", "-p", ".", "--dir-mode", "zip"], bundle_dir)
+        ds_ready = True
 
-    # Push kernel
-    _run(["kernels", "push", "-p", "."])
+    if ds_ready and update_dataset:
+        _log(f"updating dataset {dataset_ref}...")
+        _run(["datasets", "version", "-p", ".", "-m", f"update {episode_slug}", "--dir-mode", "zip"], bundle_dir)
 
-    # Poll kernel status
-    deadline = time.monotonic() + timeout_s
+    # 2/4 Push kernel
+    _log(f"pushing kernel {kernel_ref} (run_bundle.py: TTS + SDXL)...")
+    push_out = _run(["kernels", "push", "-p", "."], kernel_dir)
+    _log(push_out.replace("\n", " | "))
+
+    # 3/4 Poll status with live progress
+    start_ts = time.monotonic()
+    deadline = start_ts + timeout_s
     last_status = ""
     while True:
-        status_out = _run(["kernels", "status", kernel_ref]).lower()
-        last_status = status_out
-        if "complete" in status_out:
+        status_out = _run(["kernels", "status", kernel_ref], kernel_dir)
+        low = status_out.lower()
+        elapsed = int(time.monotonic() - start_ts)
+        _log(f"poll {elapsed}s -> {status_out.replace(chr(10), ' ')}")
+        last_status = low
+        if "complete" in low:
             break
-        if any(tok in status_out for tok in ("error", "failed", "cancel")):
-            raise RuntimeError(f"Kaggle kernel {kernel_ref} ended in failure: {status_out}")
+        if any(tok in low for tok in ("error", "failed", "cancel")):
+            out_dir.mkdir(parents=True, exist_ok=True)
+            raise RuntimeError(f"Kaggle kernel {kernel_ref} failed: {status_out}")
         if time.monotonic() >= deadline:
             raise TimeoutError(f"Timed out after {timeout_s}s waiting for {kernel_ref} (last: {status_out})")
         time.sleep(max(5, poll_interval_s))
 
+    # 4/4 Download & import
     out_dir.mkdir(parents=True, exist_ok=True)
-    _run(["kernels", "output", kernel_ref, "-p", str(out_dir)])
+    _log(f"downloading outputs -> {out_dir}")
+    _run(["kernels", "output", kernel_ref, "-p", str(out_dir)], kernel_dir)
 
     imported = None
     if not skip_import:
+        _log("importing assets into job_dir...")
         imported = import_kaggle_bundle(
             channel_slug,
             episode_slug,

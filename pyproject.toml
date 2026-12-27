@@ -23,6 +23,11 @@ dev = [
     "ruff>=0.6.0",
     "mypy>=1.11.0",
 ]
+youtube = [
+    "google-api-python-client>=2.204.1",
+    "google-auth-oauthlib>=1.6.0",
+    "google-auth-httplib2>=0.4.4",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -14,6 +14,7 @@ from core.analytics import (
 )
 from core.config import get_profile, list_channels, load_channel
 from core.critic import check_script, resolve_job_dir
+from core.editorial_queue import judge_queue
 from core.kaggle_bundle import export_kaggle_bundle, import_kaggle_bundle
 from core.llm_router import LLMRouter
 from core.packager import package_episode, rethumb_episode
@@ -479,6 +480,51 @@ def cmd_queue(args) -> None:
         print(f"  #{r['id']} [{r['score']:>3}] ({r['status']}, {r['source']}) {r['slug']} — {r['topic']}")
 
 
+def cmd_judge_queue(args: argparse.Namespace) -> None:
+    id_list: list[int] | None = None
+    if args.ids.strip():
+        id_list = [int(part.strip()) for part in args.ids.split(",") if part.strip()]
+    summary = judge_queue(
+        args.channel,
+        limit=args.limit,
+        ids=id_list,
+        apply=args.apply,
+        force=args.force,
+        use_search=not args.no_search,
+        sleep_s=args.sleep,
+        persist=not args.no_persist,
+    )
+    mode = "APPLY" if summary["apply"] else "PREVIEW"
+    print(
+        f"[{mode}] evaluated={summary['evaluated']} "
+        f"already_judged={summary['skipped_already_judged']} "
+        f"counts={summary['counts']}"
+    )
+    for item in summary["items"]:
+        if item["decision"] == "ERROR":
+            print(f"  #{item['id']} [ERROR] {item['orig_slug']} -> {item['error']}")
+            continue
+        slug_disp = (
+            item["orig_slug"]
+            if item["orig_slug"] == item["final_slug"]
+            else f"{item['orig_slug']} -> {item['final_slug']}"
+        )
+        print(
+            f"  #{item['id']} [{item['decision']:<6}] "
+            f"{item['orig_score']:>3}->{item['final_score']:>3} "
+            f"rounds={item['iterations']} sim={item['max_similarity']:.2f} "
+            f"risk={item['policy_risk']} synth={item['contains_synthetic_media']} "
+            f"| {slug_disp}"
+        )
+        if item["orig_topic"] != item["final_topic"]:
+            print(f"      BEFORE: {item['orig_topic']}")
+            print(f"      AFTER : {item['final_topic']}")
+        for r in item["reasons"][:2]:
+            print(f"      - {r}")
+    if not summary["apply"] and summary["evaluated"] > 0:
+        print("Preview only: topic_queue was not modified. Re-run with --apply to save.")
+
+
 def cmd_package(args) -> None:
     out = package_episode(
         args.channel,
@@ -731,6 +777,16 @@ def main() -> None:
     ik.add_argument("--left-fx", type=float, default=50.0)
     ik.add_argument("--right-fx", type=float, default=50.0)
 
+    jq = sub.add_parser("judge-queue", help="Run adversarial editorial council over topic_queue")
+    jq.add_argument("--channel", required=True)
+    jq.add_argument("--limit", type=int, default=10)
+    jq.add_argument("--ids", default="", help="Comma-separated topic_queue IDs (e.g. 1,7)")
+    jq.add_argument("--apply", action="store_true", help="Write verdicts/rewrites/skips to topic_queue")
+    jq.add_argument("--force", action="store_true", help="Re-evaluate topics already tagged with [gate1 ...]")
+    jq.add_argument("--no-search", action="store_true", help="Skip Serper/Brave live snippet lookup")
+    jq.add_argument("--sleep", type=float, default=1.0, help="Seconds between topics for rate-limit safety")
+    jq.add_argument("--no-persist", action="store_true", help="Do not insert rows into editorial_verdicts")
+
     args = ap.parse_args()
     {
         "init": cmd_init,
@@ -742,6 +798,7 @@ def main() -> None:
         "qa": cmd_qa,
         "scout": cmd_scout,
         "queue": cmd_queue,
+        "judge-queue": cmd_judge_queue,
         "package": cmd_package,
         "rethumb": cmd_rethumb,
         "export-kaggle": cmd_export_kaggle,

@@ -237,6 +237,58 @@ def cmd_plan_script(args) -> None:
     )
 
     plan_doc = dict(res["json"])
+
+    def _join_beats(doc: dict) -> str:
+        return " ".join(
+            str(b.get("narration", "")).strip() for b in (doc.get("beats") or [])
+        ).strip()
+
+    joined = _join_beats(plan_doc)
+    wc = len(joined.split()) if joined else 0
+    if joined and wc < min_w:
+        expand_msg = (
+            f"Your draft came in at {wc} spoken words, below the minimum {min_w} words "
+            f"(required range: {min_w}-{max_w}, target ~{target_w}).\n"
+            f"Expand the mechanism/proof beats (preserving factual accuracy, strong hook, "
+            f"and non-empty visual_directive on every beat) so total narration reaches "
+            f"{target_w} words without padding or filler.\n"
+            + (
+                f"Keep each shorts_cuts[] combined length strictly within "
+                f"{short_profile['word_range'][0]}-{short_profile['word_range'][1]} words.\n"
+                if fmt == "long"
+                else ""
+            )
+            + "Return ONLY the full revised JSON object matching the exact schema.\n\n"
+            + f"Draft JSON:\n{json.dumps(plan_doc, indent=2, ensure_ascii=False)}"
+        )
+        try:
+            retry_res = router.complete(
+                "script_writer",
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": expand_msg},
+                ],
+                channel_slug=args.channel,
+                episode_slug=args.slug,
+                temperature=0.4,
+                max_tokens=8192,
+                timeout=120,
+                expect_json=True,
+                required_keys=req_keys,
+            )
+            retry_doc = dict(retry_res["json"])
+            retry_joined = _join_beats(retry_doc)
+            retry_wc = len(retry_joined.split()) if retry_joined else 0
+            if retry_joined and wc < retry_wc <= max_w:
+                print(f"Auto-expand retry accepted: {wc}w -> {retry_wc}w (target {min_w}-{max_w})")
+                plan_doc = retry_doc
+                joined = retry_joined
+                res = retry_res
+            else:
+                print(f"Auto-expand retry skipped: {wc}w -> {retry_wc}w (outside improvement bounds)")
+        except Exception as exc:
+            print(f"Auto-expand retry failed ({exc}); keeping {wc}w draft.")
+
     plan_doc["schema_version"] = 2
     if fmt == "long":
         plan_doc["format_source"] = "long"
@@ -244,9 +296,6 @@ def cmd_plan_script(args) -> None:
         plan_doc["format"] = "short"
 
     # Always derive narration_full from beats so narration and beats never drift
-    joined = " ".join(
-        str(b.get("narration", "")).strip() for b in (plan_doc.get("beats") or [])
-    ).strip()
     if joined:
         plan_doc["narration_full"] = joined
 

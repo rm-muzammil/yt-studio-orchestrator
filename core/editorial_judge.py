@@ -293,6 +293,7 @@ def evaluate_topic(
     advocate_role: str = "research_scoring",
     critic_role: str = "fact_and_qa_critic",
     peer_topics: list[dict[str, str]] | None = None,
+    exclude_refs: set[str] | None = None,
     persist: bool = True,
 ) -> dict[str, Any]:
     channel_slug = str(channel_cfg.get("slug") or "").strip()
@@ -329,6 +330,7 @@ def evaluate_topic(
             channel_slug,
             cand_text,
             exclude_slug=episode_id,
+            exclude_refs=exclude_refs,
             db_path=db_path,
         )
         peer_list = peer_topics or []

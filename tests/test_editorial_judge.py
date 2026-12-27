@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
 from core.editorial_judge import evaluate_topic
 from core.knowledge_store import (
     ensure_knowledge_tables,
@@ -526,3 +528,129 @@ def test_judge_peer_cluster_similarity_detection(tmp_path: Path) -> None:
     assert verdict["max_similarity"] >= 0.55
     assert "batch_peer_topics" in seen_payloads[0]
     assert "phone-explosion-cabin" in seen_payloads[0]
+
+
+def test_judge_queue_skips_post_rewrite_slug_collision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core.editorial_queue import judge_queue
+    from core.state_db import connect
+    from core.topic_scout import ensure_queue_table
+
+    db = ensure_queue_table(tmp_path / "collision.db")
+    with connect(db) as conn:
+        conn.executemany(
+            """
+            INSERT INTO topic_queue
+              (channel_slug, slug, topic, hook_angle, score, source, notes, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                ("ilm-decode", "existing-winner", "Existing topic", "", 90, "llm", "[gate1 PASS #1 score=90 sim=0.00]", "queued", "2026-12-27T06:00:00Z"),
+                ("ilm-decode", "cand-a", "Topic A", "", 85, "llm", "", "queued", "2026-12-27T06:00:00Z"),
+                ("ilm-decode", "cand-b", "Topic B", "", 80, "llm", "", "queued", "2026-12-27T06:00:00Z"),
+                ("ilm-decode", "cand-c", "Topic C", "", 75, "llm", "", "queued", "2026-12-27T06:00:00Z"),
+            ],
+        )
+        conn.commit()
+
+    rewrites = {
+        "cand-a": ("shared-rewrite", "MODIFY", 78),
+        "cand-b": ("shared-rewrite", "MODIFY", 76),
+        "cand-c": ("existing-winner", "PASS", 88),
+    }
+
+    def _fake_eval(**kwargs: Any) -> dict[str, Any]:
+        slug = str(kwargs["topic_slug"])
+        target_slug, decision, score = rewrites[slug]
+        return {
+            "verdict_id": 10,
+            "decision": decision,
+            "weighted_score": score,
+            "max_similarity": 0.05,
+            "topic_slug": target_slug,
+            "final_topic": f"Rewritten {slug}",
+            "final_hook_angle": "",
+            "iterations": 1,
+            "policy_risk": "low",
+            "contains_synthetic_media": False,
+            "reasons": ["mock reason"],
+        }
+
+    monkeypatch.setattr("core.editorial_queue.evaluate_topic", _fake_eval)
+
+    res = judge_queue(
+        "ilm-decode",
+        limit=10,
+        apply=True,
+        use_search=False,
+        sleep_s=0.0,
+        persist=False,
+        channel_cfg={"slug": "ilm-decode", "publishing": {"min_worthiness_score": 78}, "policy": {}},
+        db_path=db,
+    )
+    assert res["counts"] == {"PASS": 0, "MODIFY": 1, "SKIP": 2, "ERROR": 0}
+    with connect(db) as conn:
+        rows = {
+            int(r["id"]): (str(r["slug"]), str(r["status"]), str(r["notes"]))
+            for r in conn.execute("SELECT id, slug, status, notes FROM topic_queue ORDER BY id").fetchall()
+        }
+    assert rows[2][0] == "shared-rewrite" and rows[2][1] == "queued"
+    assert rows[3][0] == "cand-b" and rows[3][1] == "skipped" and "collision with #2" in rows[3][2]
+    assert rows[4][0] == "cand-c" and rows[4][1] == "skipped" and "collision with #1" in rows[4][2]
+
+
+def test_normalize_critic_score_upscales_ten_point_replies() -> None:
+    from core.critic import _normalize_critic_score
+
+    assert _normalize_critic_score(10, "pass") == 100
+    assert _normalize_critic_score(9, "pass") == 90
+    assert _normalize_critic_score(8.5, "revise") == 85
+    assert _normalize_critic_score(0, "revise") == 0
+    assert _normalize_critic_score(78, "pass") == 78
+    assert _normalize_critic_score(140, "pass") == 100
+
+
+def test_find_similar_episodes_honors_exclude_refs(tmp_path: Path) -> None:
+    from core.knowledge_store import find_similar_episodes, sync_episode_fingerprints
+    from core.state_db import init_db, upsert_channel, upsert_episode
+
+    db = tmp_path / "sim_refs.db"
+    init_db(db)
+    upsert_channel(
+        {"slug": "ilm-decode", "name": "Ilm Decode", "niche": "science", "renderer": "manim"},
+        db_path=db,
+    )
+    parent_id = upsert_episode(
+        "ilm-decode",
+        "003-mpemba-effect",
+        title="Mpemba Effect Hot Water Freezes Faster Than Cold",
+        stage="packaged",
+        db_path=db,
+    )
+    upsert_episode(
+        "ilm-decode",
+        "003-mpemba-effect-s1-short-angle",
+        title="Mpemba Effect Hot Water Freezes Faster Than Cold Short",
+        stage="packaged",
+        db_path=db,
+    )
+    sync_episode_fingerprints("ilm-decode", db_path=db)
+
+    sim_raw, ref_raw, _ = find_similar_episodes(
+        "ilm-decode",
+        "Mpemba Effect Hot Water Freezes Faster Than Cold Short",
+        exclude_slug="ilm-decode:003-mpemba-effect-s1-short-angle",
+        db_path=db,
+    )
+    assert sim_raw > 0.5 and "003-mpemba-effect" in ref_raw
+
+    sim_ex, ref_ex, _ = find_similar_episodes(
+        "ilm-decode",
+        "Mpemba Effect Hot Water Freezes Faster Than Cold Short",
+        exclude_slug="ilm-decode:003-mpemba-effect-s1-short-angle",
+        exclude_refs={parent_id, "003-mpemba-effect"},
+        db_path=db,
+    )
+    assert sim_ex == 0.0 and ref_ex == ""

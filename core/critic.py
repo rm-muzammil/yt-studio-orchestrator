@@ -162,6 +162,18 @@ def _local_checks(
     }
 
 
+def _normalize_critic_score(raw_score: object, verdict: str) -> int:
+    """Clamp QA score to 0-100 and upscale obvious 1-10 provider outputs."""
+    try:
+        val = float(str(raw_score))
+    except (TypeError, ValueError):
+        return 0
+    v = verdict.strip().lower()
+    if 0.0 < val <= 10.0 and (v == "pass" or val != int(val)):
+        val *= 10.0
+    return max(0, min(100, round(val)))
+
+
 def check_script(
     channel_slug: str,
     episode_slug: str,
@@ -207,10 +219,12 @@ def check_script(
         "(6) For schema_version 2 long-form scripts: verify every shorts_cuts[] entry works standalone "
         "with a punchy hook_override, smooth transitions into reuse_beat_ids, and a looping loop_tail.\n"
         "Note: `source_parent_beat_id` or `parent_beat_id` inside a Short beat is provenance pointing to the parent long episode (NOT a local beat ID in this Short) - do not flag it as missing.\n"
+        "Score MUST be an integer from 0 to 100 (NOT 1 to 10): "
+        "80-100 for strong passable scripts, 60-79 for revise, below 60 for major rework.\n"
         "Respond with ONLY a single valid JSON object:\n"
         "{\n"
         '  "verdict": "pass" | "revise",\n'
-        '  "score": 0,\n'
+        '  "score": 85,\n'
         '  "issues": [{"severity": "high|medium|low", "beat_id": "b01|short-01|global", '
         '"problem": "...", "suggested_fix": "..."}],\n'
         '  "summary": "1-2 sentence assessment"\n'
@@ -238,13 +252,13 @@ def check_script(
     )
 
     critic_out = dict(res["json"])
+    critic_out["score"] = _normalize_critic_score(
+        critic_out.get("score", 0),
+        str(critic_out.get("verdict") or ""),
+    )
     if local["hard_failures"]:
         critic_out["verdict"] = "revise"
-        try:
-            sc = int(float(critic_out.get("score", 0)))
-        except (TypeError, ValueError):
-            sc = 0
-        critic_out["score"] = min(sc, 69)
+        critic_out["score"] = min(int(critic_out["score"]), 69)
         issues = list(critic_out.get("issues") or [])
         for msg in reversed(local["hard_failures"]):
             issues.insert(

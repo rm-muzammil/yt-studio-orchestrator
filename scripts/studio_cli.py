@@ -565,6 +565,129 @@ def cmd_upload(args) -> None:
     print(json.dumps(out, indent=2, ensure_ascii=False))
 
 
+def cmd_judge_episode(args) -> None:
+    from core.editorial_judge import (
+        DEFAULT_MIN_SCORE,
+        DEFAULT_SIMILARITY_LIMIT,
+        evaluate_topic,
+    )
+    from core.llm_router import LLMRouter
+    from core.scheduler import evaluate_release_mode, get_publishing_config
+    from core.state_db import connect, init_db
+    from core.topic_scout import _gather_signals
+
+    db = init_db()
+    ch = load_channel(args.channel)
+    pub_cfg = get_publishing_config(ch)
+    min_score = int(pub_cfg["publishing"].get("min_worthiness_score", DEFAULT_MIN_SCORE))
+    sim_limit = float(pub_cfg["policy"].get("max_similarity", DEFAULT_SIMILARITY_LIMIT))
+
+    with connect(db) as conn:
+        row = conn.execute(
+            """
+            SELECT id, episode_slug, title, topic, format, stage, job_dir, parent_episode_id
+            FROM episodes
+            WHERE channel_slug = ? AND episode_slug = ?
+            """,
+            (args.channel, args.slug),
+        ).fetchone()
+        if row is None:
+            raise RuntimeError(f"Episode '{args.channel}:{args.slug}' not found in DB.")
+        ep_id = str(row["id"])
+        ep_slug = str(row["episode_slug"])
+        parent_id = str(row["parent_episode_id"] or "")
+        companions = conn.execute(
+            """
+            SELECT id, episode_slug FROM episodes
+            WHERE channel_slug = ? AND (id = ? OR parent_episode_id = ?)
+            """,
+            (args.channel, parent_id, ep_id),
+        ).fetchall()
+
+    exclude_refs: set[str] = {ep_id, ep_slug}
+    for comp in companions:
+        exclude_refs.add(str(comp["id"]))
+        exclude_refs.add(str(comp["episode_slug"]))
+
+    job_dir = Path(str(row["job_dir"] or ""))
+    has_master = job_dir.is_dir() and bool(list(job_dir.glob("episode_master*.mp4")))
+    has_pkg = job_dir.is_dir() and (job_dir / "package" / "metadata.json").is_file()
+    if not args.allow_unpackaged and (not has_master or not has_pkg):
+        out = {
+            "episode_id": ep_id,
+            "gate": "gate2_schedule",
+            "decision": "BLOCKED",
+            "reason": f"Missing required packaged assets (has_master={has_master}, has_package_metadata={has_pkg}).",
+        }
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return
+
+    qa_path = job_dir / "qa_report.json" if job_dir.is_dir() else None
+    if qa_path and qa_path.is_file():
+        qa_doc = json.loads(qa_path.read_text(encoding="utf-8"))
+        hard_fails = list((qa_doc.get("local_checks") or {}).get("hard_failures") or [])
+        if hard_fails:
+            out = {
+                "episode_id": ep_id,
+                "gate": "gate2_schedule",
+                "decision": "BLOCKED",
+                "reason": f"QA hard failures present: {hard_fails}",
+            }
+            print(json.dumps(out, indent=2, ensure_ascii=False))
+            return
+
+    plan_path = job_dir / "script_plan.json" if job_dir.is_dir() else None
+    plan_doc: dict[str, object] = {}
+    if plan_path and plan_path.is_file():
+        loaded = json.loads(plan_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            plan_doc = loaded
+
+    titles_raw = plan_doc.get("title_ideas")
+    first_title = str(titles_raw[0]) if isinstance(titles_raw, list) and titles_raw else ""
+    topic_text = str(row["title"] or first_title or row["topic"] or ep_slug).strip()
+    hook_text = str(plan_doc.get("hook") or "").strip()
+
+    verdict = evaluate_topic(
+        channel_cfg=ch,
+        topic_slug=ep_slug,
+        topic=topic_text,
+        hook_angle=hook_text,
+        episode_id=ep_id,
+        gate="gate2_schedule",
+        visual_style=str(ch.get("renderer") or "manim_diagram"),
+        router=LLMRouter(db_path=db),
+        search_fn=None if args.no_search else _gather_signals,
+        min_score=min_score,
+        similarity_limit=sim_limit,
+        max_rewrite_loops=0,
+        exclude_refs=exclude_refs,
+        db_path=db,
+        persist=not args.no_persist,
+    )
+    release = evaluate_release_mode(
+        ch,
+        gate2_decision=str(verdict["decision"]),
+        gate2_score=int(verdict["weighted_score"]),
+        contains_synthetic_media=bool(verdict["contains_synthetic_media"]),
+    )
+    out = {
+        "episode_id": ep_id,
+        "format": str(row["format"] or "long"),
+        "verdict_id": verdict.get("verdict_id"),
+        "gate": "gate2_schedule",
+        "decision": str(verdict["decision"]),
+        "weighted_score": int(verdict["weighted_score"]),
+        "max_similarity": float(verdict["max_similarity"]),
+        "excluded_companions": sorted(exclude_refs),
+        "policy_risk": str(verdict["policy_risk"]),
+        "contains_synthetic_media": bool(verdict["contains_synthetic_media"]),
+        "reasons": list(verdict.get("reasons") or []),
+        "release": release,
+    }
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+
+
 def cmd_schedule(args) -> None:
     from datetime import UTC, datetime
 
@@ -924,6 +1047,13 @@ def main() -> None:
     jq.add_argument("--sleep", type=float, default=1.0, help="Seconds between topics for rate-limit safety")
     jq.add_argument("--no-persist", action="store_true", help="Do not insert rows into editorial_verdicts")
 
+    je = sub.add_parser("judge-episode", help="Run Gate 2 pre-schedule editorial evaluation on a packaged episode")
+    je.add_argument("--channel", required=True)
+    je.add_argument("--slug", required=True)
+    je.add_argument("--no-search", action="store_true", help="Skip Serper/Brave live snippet lookup")
+    je.add_argument("--allow-unpackaged", action="store_true", help="Evaluate even before master/package exist")
+    je.add_argument("--no-persist", action="store_true", help="Do not insert row into editorial_verdicts")
+
     sc = sub.add_parser("schedule", help="Show UTC cadence slots / buffer or assign episode release slot")
     sc.add_argument("--channel", required=True)
     sc.add_argument("--slug", default="", help="Target episode slug (omit to list slots & buffer)")
@@ -950,6 +1080,7 @@ def main() -> None:
         "auth": cmd_auth,
         "upload": cmd_upload,
         "schedule": cmd_schedule,
+        "judge-episode": cmd_judge_episode,
         "fetch-analytics": cmd_fetch_analytics,
         "import-analytics": cmd_import_analytics,
         "analyze": cmd_analyze,

@@ -407,6 +407,7 @@ def find_similar_episodes(
     candidate_text: str,
     *,
     exclude_slug: str = "",
+    exclude_refs: set[str] | None = None,
     db_path: Path | None = None,
 ) -> tuple[float, str, list[dict[str, Any]]]:
     ensure_knowledge_tables(db_path)
@@ -425,10 +426,15 @@ def find_similar_episodes(
     finally:
         conn.close()
 
+    excluded: set[str] = set()
+    if exclude_slug:
+        excluded.add(exclude_slug)
+    if exclude_refs:
+        excluded.update(r for r in exclude_refs if r)
     scored: list[dict[str, Any]] = []
     for row in rows:
         source_ref = str(row["source_ref"])
-        if exclude_slug and source_ref in (exclude_slug, str(row["doc_id"])):
+        if excluded and (source_ref in excluded or str(row["doc_id"]) in excluded):
             continue
         ref_text = f"{row['title']} {row['body']}"
         sim = jaccard_sim(cand_tokens, tokenize_text(ref_text))

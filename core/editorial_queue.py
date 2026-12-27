@@ -82,6 +82,11 @@ def judge_queue(
                 "ORDER BY score DESC, id DESC",
                 (channel_slug,),
             ).fetchall()
+        active_rows = conn.execute(
+            "SELECT id, slug FROM topic_queue "
+            "WHERE channel_slug = ? AND status IN ('queued', 'produced')",
+            (channel_slug,),
+        ).fetchall()
     finally:
         conn.close()
 
@@ -103,6 +108,12 @@ def judge_queue(
 
     counts: dict[str, int] = {"PASS": 0, "MODIFY": 0, "SKIP": 0, "ERROR": 0}
     results: list[dict[str, Any]] = []
+    candidate_ids = {int(c['id']) for c in candidates}
+    reserved_slugs: dict[str, int] = {
+        str(r["slug"]): int(r["id"])
+        for r in active_rows
+        if int(r["id"]) not in candidate_ids
+    }
     batch_peers: list[dict[str, str]] = []
 
     for idx, row in enumerate(candidates):
@@ -157,7 +168,20 @@ def judge_queue(
         next_topic = str(verdict["final_topic"]).replace("\u2011", "-").strip() or orig_topic
         next_hook = str(verdict.get("final_hook_angle") or "").strip() or orig_hook
         next_status = "skipped" if decision == "SKIP" else "queued"
-        if decision in ("PASS", "MODIFY"):
+        colliding_slug = next_slug
+        collision_id = reserved_slugs.get(colliding_slug)
+        if decision in ("PASS", "MODIFY") and collision_id is not None and collision_id != row_id:
+            counts[decision] = max(0, counts.get(decision, 0) - 1)
+            decision = "SKIP"
+            counts["SKIP"] = counts.get("SKIP", 0) + 1
+            next_slug = orig_slug
+            next_status = "skipped"
+            reasons.insert(
+                0,
+                f"Post-rewrite slug collision with #{collision_id} ('{colliding_slug}').",
+            )
+        elif decision in ("PASS", "MODIFY"):
+            reserved_slugs[next_slug] = row_id
             batch_peers.append({"slug": next_slug, "topic": next_topic})
 
         if apply:

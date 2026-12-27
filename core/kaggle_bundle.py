@@ -717,6 +717,7 @@ def run_kaggle_job(
     skip_import: bool = False,
     run_rethumb: bool = False,
     update_dataset: bool = False,
+    no_push: bool = False,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
     import json, os, re, subprocess, time
@@ -822,34 +823,65 @@ def run_kaggle_job(
         "kernel_sources": [],
     }, indent=2) + "\n", encoding="utf-8")
 
-    # 1/4 Dataset create or skip/version
-    ds_ready = False
-    try:
-        ds_status = _run(["datasets", "status", dataset_ref], bundle_dir).lower()
-        ds_ready = "ready" in ds_status
-        _log(f"dataset {dataset_ref}: {ds_status}")
-    except RuntimeError:
-        _log(f"creating dataset {dataset_ref}...")
-        _run(["datasets", "create", "-p", ".", "--dir-mode", "zip"], bundle_dir)
-        ds_ready = True
+    def _is_transient_net_err(msg: str) -> bool:
+        m = msg.lower()
+        return any(tok in m for tok in (
+            "errno -3",
+            "temporary failure in name resolution",
+            "nameresolutionerror",
+            "max retries exceeded",
+            "connection aborted",
+            "connection reset",
+            "remote end closed",
+            "timed out",
+            "502",
+            "503",
+            "504",
+        ))
 
-    if ds_ready and update_dataset:
-        _log(f"updating dataset {dataset_ref}...")
-        _run(["datasets", "version", "-p", ".", "-m", f"update {episode_slug}", "--dir-mode", "zip"], bundle_dir)
+    if no_push:
+        _log(f"re-attaching to existing kernel {kernel_ref} (skipping dataset/kernel push)...")
+    else:
+        # 1/4 Dataset create or skip/version
+        ds_ready = False
+        try:
+            ds_status = _run(["datasets", "status", dataset_ref], bundle_dir).lower()
+            ds_ready = "ready" in ds_status
+            _log(f"dataset {dataset_ref}: {ds_status}")
+        except RuntimeError:
+            _log(f"creating dataset {dataset_ref}...")
+            _run(["datasets", "create", "-p", ".", "--dir-mode", "zip"], bundle_dir)
+            ds_ready = True
 
-    # 2/4 Push kernel
-    _log(f"pushing kernel {kernel_ref} (run_bundle.py: TTS + SDXL)...")
-    push_out = _run(["kernels", "push", "-p", "."], kernel_dir)
-    _log(push_out.replace("\n", " | "))
+        if ds_ready and update_dataset:
+            _log(f"updating dataset {dataset_ref}...")
+            _run(["datasets", "version", "-p", ".", "-m", f"update {episode_slug}", "--dir-mode", "zip"], bundle_dir)
 
-    # 3/4 Poll status with live progress
+        # 2/4 Push kernel
+        _log(f"pushing kernel {kernel_ref} (run_bundle.py: TTS + SDXL)...")
+        push_out = _run(["kernels", "push", "-p", "."], kernel_dir)
+        _log(push_out.replace("\n", " | "))
+
+    # 3/4 Poll status with live progress + transient network/DNS retry
     start_ts = time.monotonic()
     deadline = start_ts + timeout_s
     last_status = ""
+    net_errs = 0
     while True:
-        status_out = _run(["kernels", "status", kernel_ref], kernel_dir)
-        low = status_out.lower()
         elapsed = int(time.monotonic() - start_ts)
+        try:
+            status_out = _run(["kernels", "status", kernel_ref], kernel_dir)
+            net_errs = 0
+        except RuntimeError as exc:
+            if _is_transient_net_err(str(exc)) and net_errs < 20 and time.monotonic() < deadline:
+                net_errs += 1
+                first_line = str(exc).splitlines()[0][:180]
+                _log(f"poll {elapsed}s -> transient net/DNS error ({net_errs}/20), retrying: {first_line}")
+                time.sleep(max(5, poll_interval_s))
+                continue
+            raise
+
+        low = status_out.lower()
         _log(f"poll {elapsed}s -> {status_out.replace(chr(10), ' ')}")
         last_status = low
         if "complete" in low:
@@ -861,10 +893,19 @@ def run_kaggle_job(
             raise TimeoutError(f"Timed out after {timeout_s}s waiting for {kernel_ref} (last: {status_out})")
         time.sleep(max(5, poll_interval_s))
 
-    # 4/4 Download & import
+    # 4/4 Download (with retry) & import
     out_dir.mkdir(parents=True, exist_ok=True)
     _log(f"downloading outputs -> {out_dir}")
-    _run(["kernels", "output", kernel_ref, "-p", str(out_dir)], kernel_dir)
+    for attempt in range(1, 5):
+        try:
+            _run(["kernels", "output", kernel_ref, "-p", str(out_dir)], kernel_dir)
+            break
+        except RuntimeError as exc:
+            if _is_transient_net_err(str(exc)) and attempt < 4:
+                _log(f"download attempt {attempt}/4 hit transient net/DNS error, retrying in 15s...")
+                time.sleep(15)
+                continue
+            raise
 
     imported = None
     if not skip_import:

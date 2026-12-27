@@ -962,6 +962,7 @@ def cmd_import_kaggle(args) -> None:
         zip_path=args.zip,
         from_dir=args.from_dir,
         run_rethumb=args.rethumb,
+        no_push=args.no_push,
         hero_shift=args.hero_shift,
         left_fx=args.left_fx,
         right_fx=args.right_fx,
@@ -1116,6 +1117,7 @@ def main() -> None:
     rk.add_argument("--timeout", type=int, default=3600)
     rk.add_argument("--rethumb", action="store_true")
     rk.add_argument("--skip-import", action="store_true")
+    rk.add_argument("--no-push", action="store_true")
     rk.add_argument("--dry-run", action="store_true")
 
     jq = sub.add_parser("judge-queue", help="Run adversarial editorial council over topic_queue")

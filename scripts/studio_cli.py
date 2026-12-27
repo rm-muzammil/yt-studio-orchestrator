@@ -972,6 +972,26 @@ def cmd_import_kaggle(args) -> None:
         print(f"Re-rendered -> {rt['package_dir']} (engine={rt['render_engine']})")
 
 
+
+
+def cmd_run_kaggle(args) -> None:
+    from core.kaggle_bundle import run_kaggle_job
+
+    out = run_kaggle_job(
+        args.channel,
+        args.slug,
+        fmt=args.format,
+        dataset_slug=args.dataset_slug,
+        kernel_slug=args.kernel_slug,
+        poll_interval_s=args.poll_interval,
+        timeout_s=args.timeout,
+        dry_run=args.dry_run,
+        skip_import=args.skip_import,
+        run_rethumb=args.rethumb,
+    )
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Multi-channel YouTube Studio Orchestrator CLI")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1086,6 +1106,18 @@ def main() -> None:
     ik.add_argument("--left-fx", type=float, default=50.0)
     ik.add_argument("--right-fx", type=float, default=50.0)
 
+    rk = sub.add_parser("run-kaggle", help="Push bundle, poll GPU kernel, download outputs & import")
+    rk.add_argument("--channel", required=True)
+    rk.add_argument("--slug", required=True)
+    rk.add_argument("--format", default="long", choices=("long", "short"))
+    rk.add_argument("--dataset-slug", default="")
+    rk.add_argument("--kernel-slug", default="")
+    rk.add_argument("--poll-interval", type=int, default=30)
+    rk.add_argument("--timeout", type=int, default=3600)
+    rk.add_argument("--rethumb", action="store_true")
+    rk.add_argument("--skip-import", action="store_true")
+    rk.add_argument("--dry-run", action="store_true")
+
     jq = sub.add_parser("judge-queue", help="Run adversarial editorial council over topic_queue")
     jq.add_argument("--channel", required=True)
     jq.add_argument("--limit", type=int, default=10)
@@ -1126,6 +1158,7 @@ def main() -> None:
         "rethumb": cmd_rethumb,
         "export-kaggle": cmd_export_kaggle,
         "import-kaggle": cmd_import_kaggle,
+        "run-kaggle": cmd_run_kaggle,
         "auth": cmd_auth,
         "upload": cmd_upload,
         "schedule": cmd_schedule,

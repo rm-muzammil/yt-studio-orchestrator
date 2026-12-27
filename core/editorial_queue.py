@@ -103,6 +103,7 @@ def judge_queue(
 
     counts: dict[str, int] = {"PASS": 0, "MODIFY": 0, "SKIP": 0, "ERROR": 0}
     results: list[dict[str, Any]] = []
+    batch_peers: list[dict[str, str]] = []
 
     for idx, row in enumerate(candidates):
         row_id = int(row["id"])
@@ -124,6 +125,7 @@ def judge_queue(
                 min_score=min_score,
                 similarity_limit=sim_limit,
                 max_rewrite_loops=max_loops,
+                peer_topics=list(batch_peers),
                 db_path=db,
                 persist=persist,
             )
@@ -155,6 +157,8 @@ def judge_queue(
         next_topic = str(verdict["final_topic"]).replace("\u2011", "-").strip() or orig_topic
         next_hook = str(verdict.get("final_hook_angle") or "").strip() or orig_hook
         next_status = "skipped" if decision == "SKIP" else "queued"
+        if decision in ("PASS", "MODIFY"):
+            batch_peers.append({"slug": next_slug, "topic": next_topic})
 
         if apply:
             tag = f"[gate1 {decision} #{vid or 'nop'} score={w_score} sim={max_sim:.2f}]"

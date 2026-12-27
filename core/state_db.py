@@ -105,6 +105,7 @@ def init_db(db_path: Path | None = None) -> Path:
             """
         )
         _migrate_episodes(conn)
+        _migrate_c1_schema(conn)
     return path
 
 
@@ -148,6 +149,9 @@ def upsert_episode(
     youtube_video_id: str = "",
     fmt: str = "",
     parent_episode_id: str = "",
+    publish_at: str = "",
+    privacy_mode: str = "",
+    contains_synthetic_media: bool | None = None,
     db_path: Path | None = None,
 ) -> str:
     if stage not in STAGES:
@@ -159,7 +163,8 @@ def upsert_episode(
     with connect(db_path) as conn:
         row = conn.execute(
             """
-            SELECT title, topic, job_dir, artifacts_json, youtube_video_id, format, parent_episode_id
+            SELECT title, topic, job_dir, artifacts_json, youtube_video_id, format, parent_episode_id,
+                   publish_at, privacy_mode, contains_synthetic_media
             FROM episodes WHERE id = ?
             """,
             (ep_id,),
@@ -170,10 +175,18 @@ def upsert_episode(
                 merged_art.update(artifacts)
             final_fmt = fmt or row["format"] or "long"
             final_parent = parent_episode_id or row["parent_episode_id"] or ""
+            final_publish_at = publish_at or str(row["publish_at"] or "")
+            final_privacy_mode = privacy_mode or str(row["privacy_mode"] or "draft")
+            final_synth = (
+                (1 if contains_synthetic_media else 0)
+                if contains_synthetic_media is not None
+                else int(row["contains_synthetic_media"] or 0)
+            )
             conn.execute(
                 """
                 UPDATE episodes SET
                     title=?, topic=?, stage=?, format=?, parent_episode_id=?,
+                    publish_at=?, privacy_mode=?, contains_synthetic_media=?,
                     job_dir=?, artifacts_json=?, error_msg=?, youtube_video_id=?, updated_at=?
                 WHERE id=?
                 """,
@@ -183,6 +196,9 @@ def upsert_episode(
                     stage,
                     final_fmt,
                     final_parent,
+                    final_publish_at,
+                    final_privacy_mode,
+                    final_synth,
                     job_dir or row["job_dir"],
                     json.dumps(merged_art),
                     error_msg,
@@ -197,8 +213,9 @@ def upsert_episode(
                 """
                 INSERT INTO episodes
                     (id, channel_slug, episode_slug, title, topic, stage, format, parent_episode_id,
+                     publish_at, privacy_mode, contains_synthetic_media,
                      job_dir, artifacts_json, error_msg, youtube_video_id, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     ep_id,
@@ -209,6 +226,9 @@ def upsert_episode(
                     stage,
                     final_fmt,
                     parent_episode_id,
+                    publish_at,
+                    privacy_mode or "draft",
+                    1 if contains_synthetic_media else 0,
                     job_dir,
                     json.dumps(artifacts or {}),
                     error_msg,
@@ -273,3 +293,74 @@ def get_summary(db_path: Path | None = None) -> dict[str, Any]:
             ).fetchall()
         ]
     return {"channels": channels, "episodes": episodes, "llm_calls": calls}
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, col: str, ddl: str) -> None:
+    cols = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if col not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
+def _migrate_c1_schema(conn: sqlite3.Connection) -> None:
+    _ensure_column(conn, "episodes", "publish_at", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "episodes", "privacy_mode", "TEXT NOT NULL DEFAULT 'draft'")
+    _ensure_column(conn, "episodes", "contains_synthetic_media", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "analytics_snapshots", "subscribers_gained", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "analytics_snapshots", "estimated_minutes_watched", "REAL NOT NULL DEFAULT 0.0")
+    _ensure_column(conn, "analytics_snapshots", "likes", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(conn, "analytics_snapshots", "comments_count", "INTEGER NOT NULL DEFAULT 0")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS upload_quota_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pt_day TEXT NOT NULL,
+            channel_slug TEXT NOT NULL,
+            operation TEXT NOT NULL,
+            units INTEGER NOT NULL DEFAULT 1,
+            episode_id TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+
+
+def record_quota_event(
+    *,
+    pt_day: str,
+    channel_slug: str,
+    operation: str,
+    units: int = 1,
+    episode_id: str = "",
+    db_path: Path | None = None,
+) -> None:
+    db = init_db(db_path)
+    with connect(db) as conn:
+        conn.execute(
+            """
+            INSERT INTO upload_quota_log (pt_day, channel_slug, operation, units, episode_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (pt_day, channel_slug, operation, int(units), episode_id, _now_iso()),
+        )
+
+
+def count_quota_events(
+    pt_day: str,
+    operation: str,
+    *,
+    channel_slug: str = "",
+    db_path: Path | None = None,
+) -> int:
+    db = init_db(db_path)
+    with connect(db) as conn:
+        if channel_slug:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM upload_quota_log WHERE pt_day = ? AND operation = ? AND channel_slug = ?",
+                (pt_day, operation, channel_slug),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM upload_quota_log WHERE pt_day = ? AND operation = ?",
+                (pt_day, operation),
+            ).fetchone()
+        return int(row[0] if row else 0)

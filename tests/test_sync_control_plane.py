@@ -217,3 +217,79 @@ def test_process_pending_once_lifecycle_and_manual_skip(tmp_path: Path) -> None:
     ]
     assert "DONE: episode_smoke_worker.mp4" in patches[2][1]["result_msg"]
     assert patches[2][1]["worker_id"] == "wsl2-test"
+
+
+def test_collect_payload_includes_c1_fields_and_verdicts(tmp_path: Path) -> None:
+    from core.analytics import _insert_snapshot
+    from core.knowledge_store import record_verdict
+    from core.state_db import init_db, upsert_channel, upsert_episode
+
+    db = tmp_path / "c1_sync.db"
+    init_db(db)
+    upsert_channel(
+        {"slug": "ilm-decode", "name": "Ilm Decode", "niche": "science", "renderer": "manim"},
+        db_path=db,
+    )
+    ep_id = upsert_episode(
+        "ilm-decode",
+        "004-c1-sync",
+        title="Black Box Armor",
+        stage="packaged",
+        publish_at="2026-12-30T14:00:00Z",
+        privacy_mode="scheduled",
+        contains_synthetic_media=True,
+        db_path=db,
+    )
+    _insert_snapshot(
+        ep_id,
+        "7d",
+        views=450,
+        avg_view_dur_s=120.0,
+        avg_view_pct=55.0,
+        ctr_pct=6.1,
+        subscribers_gained=19,
+        estimated_minutes_watched=900.0,
+        likes=32,
+        comments_count=4,
+        retention=[],
+        raw={},
+        db_path=db,
+    )
+    record_verdict(
+        {
+            "channel_slug": "ilm-decode",
+            "topic_slug": "004-c1-sync",
+            "episode_id": ep_id,
+            "gate": "gate2_schedule",
+            "decision": "PASS",
+            "weighted_score": 91,
+            "iterations": 1,
+            "scores": {},
+            "original_topic": "Black Box Armor",
+            "final_topic": "Black Box Armor",
+            "contains_synthetic_media": True,
+            "policy_risk": "low",
+            "reasons": ["Strong premise"],
+            "citations": [],
+            "history": [],
+        },
+        db_path=db,
+    )
+
+    out = collect_payload(db)
+    ep = out["episodes"][0]
+    assert ep["publish_at"] == "2026-12-30T14:00:00Z"
+    assert ep["privacy_mode"] == "scheduled"
+    assert ep["contains_synthetic_media"] is True
+
+    snap = out["analytics_snapshots"][0]
+    assert snap["subscribers_gained"] == 19
+    assert snap["estimated_minutes_watched"] == 900.0
+    assert snap["likes"] == 32
+    assert snap["comments_count"] == 4
+
+    v = out["editorial_verdicts"][0]
+    assert v["decision"] == "PASS"
+    assert v["weighted_score"] == 91
+    assert v["contains_synthetic_media"] is True
+    assert v["reasons_json"] == ["Strong premise"]

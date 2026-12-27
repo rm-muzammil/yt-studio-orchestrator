@@ -33,6 +33,9 @@ export const episodes = pgTable("episodes", {
   youtubeVideoId: text("youtube_video_id").notNull().default(""),
   format: text("format").notNull().default("long"),
   parentEpisodeId: text("parent_episode_id").notNull().default(""),
+  publishAt: text("publish_at").notNull().default(""),
+  privacyMode: text("privacy_mode").notNull().default("draft"),
+  containsSyntheticMedia: boolean("contains_synthetic_media").notNull().default(false),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
@@ -48,6 +51,10 @@ export const analyticsSnapshots = pgTable("analytics_snapshots", {
   avgViewDurS: doublePrecision("avg_view_dur_s").notNull().default(0),
   avgViewPct: doublePrecision("avg_view_pct").notNull().default(0),
   ctrPct: doublePrecision("ctr_pct"),
+  subscribersGained: integer("subscribers_gained").notNull().default(0),
+  estimatedMinutesWatched: doublePrecision("estimated_minutes_watched").notNull().default(0),
+  likes: integer("likes").notNull().default(0),
+  commentsCount: integer("comments_count").notNull().default(0),
   retentionJson: jsonb("retention_json").$type<unknown[]>().notNull().default([]),
   rawJson: jsonb("raw_json").$type<Record<string, unknown>>().notNull().default({}),
   collectedAt: text("collected_at").notNull(),
@@ -110,4 +117,20 @@ export const jobCommands = pgTable("job_commands", {
   resultMsg: text("result_msg").notNull().default(""),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
+});
+
+export const editorialVerdicts = pgTable("editorial_verdicts", {
+  id: serial("id").primaryKey(),
+  localId: integer("local_id").notNull().unique(),
+  channelSlug: text("channel_slug").notNull(),
+  topicSlug: text("topic_slug").notNull().default(""),
+  episodeId: text("episode_id").notNull().default(""),
+  gate: text("gate").notNull(),
+  decision: text("decision").notNull(),
+  weightedScore: integer("weighted_score").notNull().default(0),
+  containsSyntheticMedia: boolean("contains_synthetic_media").notNull().default(false),
+  policyRisk: text("policy_risk").notNull().default("low"),
+  reasonsJson: jsonb("reasons_json").$type<unknown[]>().notNull().default([]),
+  citationsJson: jsonb("citations_json").$type<unknown[]>().notNull().default([]),
+  createdAt: text("created_at").notNull(),
 });

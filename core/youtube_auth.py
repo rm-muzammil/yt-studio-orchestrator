@@ -13,10 +13,10 @@ SCOPES = [
 
 def _import_google_libs() -> tuple[Any, Any, Any, Any]:
     try:
-        from google.auth.transport.requests import Request  # type: ignore
-        from google.oauth2.credentials import Credentials  # type: ignore
-        from google_auth_oauthlib.flow import InstalledAppFlow  # type: ignore
-        from googleapiclient.discovery import build  # type: ignore
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        from google_auth_oauthlib.flow import InstalledAppFlow
+        from googleapiclient.discovery import build
     except ImportError as exc:
         raise RuntimeError(
             "Google API libraries not installed. Install with:\n"

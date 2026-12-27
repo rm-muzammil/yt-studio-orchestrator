@@ -559,8 +559,144 @@ def cmd_upload(args) -> None:
         confirm_public=args.confirm_public,
         publish_at=args.publish_at,
         upload_captions=args.captions,
+        contains_synthetic_media=args.synthetic_media,
         dry_run=args.dry_run,
     )
+    print(json.dumps(out, indent=2, ensure_ascii=False))
+
+
+def cmd_schedule(args) -> None:
+    from datetime import UTC, datetime
+
+    from core.knowledge_store import get_latest_verdict
+    from core.scheduler import (
+        check_buffer_capacity,
+        companion_short_slot,
+        current_pt_day,
+        evaluate_release_mode,
+        get_publishing_config,
+        next_long_slots,
+    )
+    from core.state_db import connect, count_quota_events, init_db
+
+    db = init_db()
+    ch = load_channel(args.channel)
+    pub_cfg = get_publishing_config(ch)
+
+    with connect(db) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, episode_slug, format, stage, parent_episode_id,
+                   publish_at, privacy_mode, contains_synthetic_media
+            FROM episodes
+            WHERE channel_slug = ?
+            ORDER BY updated_at DESC
+            """,
+            (args.channel,),
+        ).fetchall()
+
+    occupied = {str(r["publish_at"]) for r in rows if str(r["publish_at"] or "").strip()}
+    by_stage: dict[str, int] = {}
+    publish_by_id: dict[str, str] = {}
+    for r in rows:
+        st = str(r["stage"])
+        by_stage[st] = by_stage.get(st, 0) + 1
+        if str(r["publish_at"] or "").strip():
+            publish_by_id[str(r["id"])] = str(r["publish_at"])
+
+    scripted_count = sum(by_stage.get(s, 0) for s in ("scripted", "planned", "voiced"))
+    rendered_count = sum(by_stage.get(s, 0) for s in ("rendered", "packaged"))
+    capacity = check_buffer_capacity(scripted_count, rendered_count, ch)
+    pt_day = current_pt_day()
+    uploads_today = count_quota_events(pt_day, "videos.insert", db_path=db)
+    daily_cap = int(pub_cfg["publishing"].get("quota_daily_uploads", 6))
+
+    if not args.slug:
+        out = {
+            "channel": args.channel,
+            "mode": str(pub_cfg["publishing"].get("mode", "draft")),
+            "days_utc": pub_cfg["publishing"].get("days_utc"),
+            "time_utc": pub_cfg["publishing"].get("time_utc"),
+            "next_long_slots_utc": next_long_slots(
+                ch, count=max(1, int(args.count)), occupied_iso=occupied
+            ),
+            "scheduled_episodes": [
+                {
+                    "episode_id": str(r["id"]),
+                    "format": str(r["format"]),
+                    "publish_at": str(r["publish_at"]),
+                    "privacy_mode": str(r["privacy_mode"]),
+                    "contains_synthetic_media": bool(r["contains_synthetic_media"]),
+                }
+                for r in rows
+                if str(r["publish_at"] or "").strip()
+            ],
+            "by_stage": by_stage,
+            "buffer": capacity,
+            "quota": {"pt_day": pt_day, "uploads_used": uploads_today, "daily_cap": daily_cap},
+        }
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return
+
+    target = next((r for r in rows if str(r["episode_slug"]) == args.slug), None)
+    if target is None:
+        raise RuntimeError(f"Episode '{args.channel}:{args.slug}' not found in DB.")
+
+    ep_id = str(target["id"])
+    ep_fmt = str(target["format"] or "long")
+    parent_id = str(target["parent_episode_id"] or "")
+    if ep_fmt == "short" and parent_id in publish_by_id:
+        proposed_slot = companion_short_slot(publish_by_id[parent_id], ch, occupied_iso=occupied)
+    else:
+        proposed_slot = next_long_slots(ch, count=1, occupied_iso=occupied)[0]
+
+    g2 = get_latest_verdict(args.channel, episode_id=ep_id, gate="gate2_schedule", db_path=db)
+    any_v = g2 or get_latest_verdict(args.channel, episode_id=ep_id, db_path=db)
+    ai_flag = (
+        bool(args.synthetic_media)
+        if args.synthetic_media is not None
+        else (
+            bool(any_v["contains_synthetic_media"])
+            if any_v is not None
+            else bool(pub_cfg["policy"].get("ai_disclosure_default", False))
+        )
+    )
+    g2_decision = str(g2["decision"]) if g2 else "MISSING"
+    g2_score = int(g2["weighted_score"]) if g2 else 0
+    release = evaluate_release_mode(
+        ch,
+        gate2_decision=g2_decision,
+        gate2_score=g2_score,
+        contains_synthetic_media=ai_flag,
+    )
+    can_schedule = bool(release["schedule"])
+    persisted_publish_at = proposed_slot if can_schedule else ""
+    privacy_mode = "scheduled" if can_schedule else "draft"
+
+    if args.apply:
+        now_iso = datetime.now(UTC).isoformat(timespec="seconds")
+        with connect(db) as conn:
+            conn.execute(
+                """
+                UPDATE episodes
+                SET publish_at = ?, privacy_mode = ?, contains_synthetic_media = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (persisted_publish_at, privacy_mode, 1 if ai_flag else 0, now_iso, ep_id),
+            )
+
+    out = {
+        "episode_id": ep_id,
+        "format": ep_fmt,
+        "applied": bool(args.apply),
+        "proposed_slot_utc": proposed_slot,
+        "persisted_publish_at": persisted_publish_at,
+        "privacy_mode": privacy_mode,
+        "contains_synthetic_media": ai_flag,
+        "gate2": {"decision": g2_decision, "score": g2_score},
+        "release_reason": str(release["reason"]),
+        "buffer": capacity,
+    }
     print(json.dumps(out, indent=2, ensure_ascii=False))
 
 
@@ -721,6 +857,7 @@ def main() -> None:
     up.add_argument("--confirm-public", action="store_true")
     up.add_argument("--publish-at", default="")
     up.add_argument("--captions", action="store_true")
+    up.add_argument("--synthetic-media", action=argparse.BooleanOptionalAction, default=None)
     up.add_argument("--dry-run", action="store_true")
 
     fa = sub.add_parser("fetch-analytics", help="Pull metrics & retention curve from YouTube Analytics API")
@@ -787,6 +924,13 @@ def main() -> None:
     jq.add_argument("--sleep", type=float, default=1.0, help="Seconds between topics for rate-limit safety")
     jq.add_argument("--no-persist", action="store_true", help="Do not insert rows into editorial_verdicts")
 
+    sc = sub.add_parser("schedule", help="Show UTC cadence slots / buffer or assign episode release slot")
+    sc.add_argument("--channel", required=True)
+    sc.add_argument("--slug", default="", help="Target episode slug (omit to list slots & buffer)")
+    sc.add_argument("--count", type=int, default=4, help="Upcoming long-form slots to display")
+    sc.add_argument("--synthetic-media", action=argparse.BooleanOptionalAction, default=None)
+    sc.add_argument("--apply", action="store_true", help="Persist schedule decision to SQLite")
+
     args = ap.parse_args()
     {
         "init": cmd_init,
@@ -805,6 +949,7 @@ def main() -> None:
         "import-kaggle": cmd_import_kaggle,
         "auth": cmd_auth,
         "upload": cmd_upload,
+        "schedule": cmd_schedule,
         "fetch-analytics": cmd_fetch_analytics,
         "import-analytics": cmd_import_analytics,
         "analyze": cmd_analyze,

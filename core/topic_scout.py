@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from core.analytics import get_performance_feedback
 from core.config import load_channel
 from core.llm_router import LLMRouter
 from core.state_db import connect, init_db, upsert_channel
@@ -159,6 +160,9 @@ def scout_topics(
         f"DO NOT duplicate existing episodes:\n{json.dumps(existing_eps, ensure_ascii=False)}\n"
         f"DO NOT duplicate queued topics:\n{json.dumps(existing_q, ensure_ascii=False)}"
     )
+    feedback = get_performance_feedback(channel_slug, db_path=db)
+    if feedback:
+        user_prompt += f"\n\n{feedback}"
 
     router = LLMRouter(db_path=db)
     res = router.complete(

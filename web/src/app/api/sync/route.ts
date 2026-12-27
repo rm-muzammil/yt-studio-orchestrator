@@ -3,6 +3,7 @@ import { getDb, hasDatabaseUrl } from "@/db";
 import {
   analyticsSnapshots,
   channels,
+  editorialVerdicts,
   episodes,
   llmCalls,
   manifests,
@@ -81,6 +82,9 @@ export async function POST(req: NextRequest) {
         youtubeVideoId: ep.youtube_video_id,
         format: ep.format,
         parentEpisodeId: ep.parent_episode_id,
+        publishAt: ep.publish_at,
+        privacyMode: ep.privacy_mode,
+        containsSyntheticMedia: ep.contains_synthetic_media,
         createdAt: ep.created_at,
         updatedAt: ep.updated_at,
       })
@@ -96,6 +100,9 @@ export async function POST(req: NextRequest) {
           youtubeVideoId: ep.youtube_video_id,
           format: ep.format,
           parentEpisodeId: ep.parent_episode_id,
+          publishAt: ep.publish_at,
+          privacyMode: ep.privacy_mode,
+          containsSyntheticMedia: ep.contains_synthetic_media,
           updatedAt: ep.updated_at,
         },
       });
@@ -112,6 +119,10 @@ export async function POST(req: NextRequest) {
         avgViewDurS: snap.avg_view_dur_s,
         avgViewPct: snap.avg_view_pct,
         ctrPct: snap.ctr_pct ?? null,
+        subscribersGained: snap.subscribers_gained,
+        estimatedMinutesWatched: snap.estimated_minutes_watched,
+        likes: snap.likes,
+        commentsCount: snap.comments_count,
         retentionJson: snap.retention_json,
         rawJson: snap.raw_json,
         collectedAt: snap.collected_at,
@@ -123,6 +134,10 @@ export async function POST(req: NextRequest) {
           avgViewDurS: snap.avg_view_dur_s,
           avgViewPct: snap.avg_view_pct,
           ctrPct: snap.ctr_pct ?? null,
+          subscribersGained: snap.subscribers_gained,
+          estimatedMinutesWatched: snap.estimated_minutes_watched,
+          likes: snap.likes,
+          commentsCount: snap.comments_count,
           retentionJson: snap.retention_json,
           rawJson: snap.raw_json,
         },
@@ -205,6 +220,36 @@ export async function POST(req: NextRequest) {
       });
   }
 
+  for (const v of data.editorial_verdicts) {
+    await db
+      .insert(editorialVerdicts)
+      .values({
+        localId: v.local_id,
+        channelSlug: v.channel_slug,
+        topicSlug: v.topic_slug,
+        episodeId: v.episode_id,
+        gate: v.gate,
+        decision: v.decision,
+        weightedScore: v.weighted_score,
+        containsSyntheticMedia: v.contains_synthetic_media,
+        policyRisk: v.policy_risk,
+        reasonsJson: v.reasons_json,
+        citationsJson: v.citations_json,
+        createdAt: v.created_at,
+      })
+      .onConflictDoUpdate({
+        target: editorialVerdicts.localId,
+        set: {
+          decision: v.decision,
+          weightedScore: v.weighted_score,
+          containsSyntheticMedia: v.contains_synthetic_media,
+          policyRisk: v.policy_risk,
+          reasonsJson: v.reasons_json,
+          citationsJson: v.citations_json,
+        },
+      });
+  }
+
   return NextResponse.json({
     ok: true,
     synced: {
@@ -214,6 +259,7 @@ export async function POST(req: NextRequest) {
       llm_calls: data.llm_calls.length,
       topic_queue: data.topic_queue.length,
       manifests: data.manifests.length,
+      editorial_verdicts: data.editorial_verdicts.length,
     },
     synced_at: nowIso,
   });

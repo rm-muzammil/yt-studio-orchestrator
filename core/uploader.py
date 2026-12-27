@@ -4,7 +4,9 @@ from typing import Any
 
 from core.config import load_channel
 from core.critic import resolve_job_dir
-from core.state_db import init_db, upsert_channel, upsert_episode
+from core.knowledge_store import get_latest_verdict
+from core.scheduler import current_pt_day, evaluate_release_mode, get_publishing_config
+from core.state_db import init_db, upsert_channel, upsert_episode, count_quota_events, record_quota_event
 from core.youtube_auth import build_clients
 
 
@@ -57,6 +59,8 @@ def upload_episode(
     confirm_public: bool = False,
     publish_at: str = "",
     upload_captions: bool = False,
+    contains_synthetic_media: bool | None = None,
+    require_gate2: bool | None = None,
     dry_run: bool = False,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
@@ -99,6 +103,35 @@ def upload_episode(
     srt = _find_captions(job_dir) if upload_captions else None
     made_for_kids = bool(ch.get("made_for_kids", False))
     category_id = str(ch.get("youtube_category_id", "27"))
+    ep_id = f"{channel_slug}:{episode_slug}"
+    pub_resolved = get_publishing_config(ch)
+    pub_cfg = pub_resolved["publishing"]
+    pol_cfg = pub_resolved["policy"]
+
+    gate2_verdict = get_latest_verdict(channel_slug, episode_id=ep_id, gate="gate2_schedule", db_path=db)
+    any_verdict = gate2_verdict or get_latest_verdict(channel_slug, episode_id=ep_id, db_path=db)
+    ai_flag = (
+        bool(contains_synthetic_media)
+        if contains_synthetic_media is not None
+        else (
+            bool(any_verdict["contains_synthetic_media"])
+            if any_verdict is not None
+            else bool(pol_cfg.get("ai_disclosure_default", False))
+        )
+    )
+    enforce_g2 = bool(pol_cfg.get("require_gate2_for_schedule", True)) if require_gate2 is None else require_gate2
+    gate2_decision = str(gate2_verdict["decision"]) if gate2_verdict else "MISSING"
+    gate2_score = int(gate2_verdict["weighted_score"]) if gate2_verdict else 0
+    release_eval = evaluate_release_mode(
+        ch,
+        gate2_decision=gate2_decision,
+        gate2_score=gate2_score,
+        contains_synthetic_media=ai_flag,
+    )
+    min_score = int(pub_cfg.get("min_worthiness_score", 78))
+    gate2_ok = (not enforce_g2) or (gate2_decision == "PASS" and gate2_score >= min_score)
+    privacy_mode = "scheduled" if publish_at else ("draft" if privacy == "private" else privacy)
+    pt_day = current_pt_day()
 
     body: dict[str, Any] = {
         "snippet": {
@@ -111,6 +144,7 @@ def upload_episode(
         "status": {
             "privacyStatus": privacy,
             "selfDeclaredMadeForKids": made_for_kids,
+            "containsSyntheticMedia": ai_flag,
         },
     }
     if publish_at:
@@ -125,12 +159,29 @@ def upload_episode(
         "thumbnail": str(thumb) if thumb_ok else "",
         "thumbnail_kb": round(thumb.stat().st_size / 1024, 1) if thumb_ok else 0,
         "captions_srt": str(srt) if srt else "",
+        "privacy_mode": privacy_mode,
+        "contains_synthetic_media": ai_flag,
+        "gate2_ok": gate2_ok,
+        "gate2_reason": str(release_eval["reason"]),
+        "pt_day": pt_day,
         "payload": body,
     }
     if dry_run:
         return summary
 
-    from googleapiclient.http import MediaFileUpload  # type: ignore
+    if publish_at and enforce_g2 and not gate2_ok:
+        raise ValueError(
+            f"Refusing scheduled upload without Gate 2 PASS >= {min_score} "
+            f"(got decision={gate2_decision}, score={gate2_score})."
+        )
+    daily_cap = max(1, int(pub_cfg.get('quota_daily_uploads', 6)))
+    used_today = count_quota_events(pt_day, "videos.insert", db_path=db)
+    if used_today >= daily_cap:
+        raise RuntimeError(
+            f"PT daily upload cap reached ({used_today}/{daily_cap} on {pt_day})."
+        )
+
+    from googleapiclient.http import MediaFileUpload
 
     yt, _yta = build_clients(channel_slug)
     media = MediaFileUpload(str(mp4), mimetype="video/mp4", resumable=True, chunksize=4 * 1024 * 1024)
@@ -167,6 +218,9 @@ def upload_episode(
         episode_slug,
         title=title,
         stage="uploaded",
+        publish_at=publish_at,
+        privacy_mode=privacy_mode,
+        contains_synthetic_media=ai_flag,
         job_dir=str(job_dir),
         youtube_video_id=video_id,
         artifacts={
@@ -175,6 +229,15 @@ def upload_episode(
             "uploaded_thumb": thumb.name if thumb_uploaded else "",
             "captions_uploaded": captions_uploaded,
         },
+        db_path=db,
+    )
+
+    record_quota_event(
+        pt_day=pt_day,
+        channel_slug=channel_slug,
+        operation="videos.insert",
+        units=1,
+        episode_id=ep_id,
         db_path=db,
     )
 

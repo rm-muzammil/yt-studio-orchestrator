@@ -1,7 +1,16 @@
 import { desc, eq } from "drizzle-orm";
 import { CommandButtons } from "@/components/command-buttons";
 import { getDb, hasDatabaseUrl } from "@/db";
-import { channels, episodes, jobCommands, llmCalls, manifests, topicQueue } from "@/db/schema";
+import {
+  analyticsSnapshots,
+  channels,
+  editorialVerdicts,
+  episodes,
+  jobCommands,
+  llmCalls,
+  manifests,
+  topicQueue,
+} from "@/db/schema";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +19,18 @@ function stageBadge(stage: string): string {
   if (stage === "voiced") return "bg-cyan-500/15 text-cyan-300 border-cyan-500/30";
   if (stage === "failed") return "bg-rose-500/15 text-rose-300 border-rose-500/30";
   return "bg-amber-500/15 text-amber-300 border-amber-500/30";
+}
+
+function verdictBadge(decision: string): string {
+  if (decision === "PASS") return "bg-emerald-500/15 text-emerald-300 border-emerald-500/30";
+  if (decision === "SKIP") return "bg-rose-500/15 text-rose-300 border-rose-500/30";
+  return "bg-amber-500/15 text-amber-300 border-amber-500/30";
+}
+
+function releaseBadge(mode: string): string {
+  if (mode === "scheduled") return "bg-cyan-500/15 text-cyan-300 border-cyan-500/30";
+  if (mode === "public") return "bg-emerald-500/15 text-emerald-300 border-emerald-500/30";
+  return "bg-slate-800 text-slate-300 border-slate-700";
 }
 
 function fmtDuration(probe: Record<string, unknown>): string {
@@ -40,21 +61,35 @@ export default async function DashboardPage() {
   }
 
   const db = getDb();
-  const [chRows, epRows, mfRows, topicRows, callRows, cmdRows] = await Promise.all([
-    db.select().from(channels),
-    db.select().from(episodes).orderBy(desc(episodes.updatedAt)),
-    db.select().from(manifests),
-    db
-      .select()
-      .from(topicQueue)
-      .where(eq(topicQueue.status, "queued"))
-      .orderBy(desc(topicQueue.score))
-      .limit(12),
-    db.select().from(llmCalls).orderBy(desc(llmCalls.localId)).limit(50),
-    db.select().from(jobCommands).orderBy(desc(jobCommands.id)).limit(15),
-  ]);
+  const [chRows, epRows, mfRows, topicRows, callRows, cmdRows, snapRows, verdictRows] =
+    await Promise.all([
+      db.select().from(channels),
+      db.select().from(episodes).orderBy(desc(episodes.updatedAt)),
+      db.select().from(manifests),
+      db
+        .select()
+        .from(topicQueue)
+        .where(eq(topicQueue.status, "queued"))
+        .orderBy(desc(topicQueue.score))
+        .limit(12),
+      db.select().from(llmCalls).orderBy(desc(llmCalls.localId)).limit(50),
+      db.select().from(jobCommands).orderBy(desc(jobCommands.id)).limit(15),
+      db.select().from(analyticsSnapshots).orderBy(desc(analyticsSnapshots.localId)).limit(100),
+      db.select().from(editorialVerdicts).orderBy(desc(editorialVerdicts.localId)).limit(50),
+    ]);
 
   const manifestByEp = new Map(mfRows.map((m) => [m.episodeId, m]));
+  const latestSnapByEp = new Map<string, (typeof snapRows)[number]>();
+  for (const s of snapRows) {
+    if (!latestSnapByEp.has(s.episodeId)) latestSnapByEp.set(s.episodeId, s);
+  }
+  const verdictByEp = new Map<string, (typeof verdictRows)[number]>();
+  const verdictByTopic = new Map<string, (typeof verdictRows)[number]>();
+  for (const v of verdictRows) {
+    if (v.episodeId && !verdictByEp.has(v.episodeId)) verdictByEp.set(v.episodeId, v);
+    if (v.topicSlug && !verdictByTopic.has(v.topicSlug)) verdictByTopic.set(v.topicSlug, v);
+  }
+  const scheduledCount = epRows.filter((e) => e.privacyMode === "scheduled" && e.publishAt).length;
   const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
   const errorCalls = callRows.filter((c) => c.status !== "ok");
   const recentErrors24h = errorCalls.filter((c) => {
@@ -82,6 +117,12 @@ export default async function DashboardPage() {
             Manifests: <strong className="text-white">{mfRows.length}</strong>
           </span>
           <span className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5">
+            Scheduled: <strong className="text-cyan-300">{scheduledCount}</strong>
+          </span>
+          <span className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5">
+            Verdicts: <strong className="text-white">{verdictRows.length}</strong>
+          </span>
+          <span className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5">
             LLM Errors (24h):{" "}
             <strong className={recentErrors24h ? "text-rose-300" : "text-emerald-300"}>
               {recentErrors24h}
@@ -104,6 +145,8 @@ export default async function DashboardPage() {
                 <th className="px-4 py-3">Episode</th>
                 <th className="px-4 py-3">Format</th>
                 <th className="px-4 py-3">Stage</th>
+                <th className="px-4 py-3">Release</th>
+                <th className="px-4 py-3">Gate</th>
                 <th className="px-4 py-3">Commit</th>
                 <th className="px-4 py-3">Duration</th>
                 <th className="px-4 py-3">YouTube</th>
@@ -113,6 +156,8 @@ export default async function DashboardPage() {
             <tbody className="divide-y divide-slate-800/70">
               {epRows.map((ep) => {
                 const mf = manifestByEp.get(ep.id);
+                const gv = verdictByEp.get(ep.id);
+                const snap = latestSnapByEp.get(ep.id);
                 return (
                   <tr key={ep.id} className="hover:bg-slate-800/30">
                     <td className="px-4 py-3">
@@ -125,6 +170,32 @@ export default async function DashboardPage() {
                         {ep.stage}
                       </span>
                     </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${releaseBadge(ep.privacyMode)}`}>
+                          {ep.privacyMode}
+                        </span>
+                        {ep.containsSyntheticMedia && (
+                          <span className="inline-block rounded border border-fuchsia-500/30 bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[10px] text-fuchsia-300">
+                            AI
+                          </span>
+                        )}
+                      </div>
+                      {ep.publishAt && (
+                        <div className="mt-1 font-mono text-[10px] text-slate-400">
+                          {ep.publishAt.replace("T", " ").slice(0, 16)}Z
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      {gv ? (
+                        <span className={`inline-block rounded border px-2 py-0.5 font-mono text-xs ${verdictBadge(gv.decision)}`}>
+                          {gv.decision} {gv.weightedScore}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-500">—</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 font-mono text-xs text-slate-300">
                       {mf?.gitCommit ? mf.gitCommit.slice(0, 7) : "—"}
                     </td>
@@ -132,7 +203,12 @@ export default async function DashboardPage() {
                       {mf ? fmtDuration(mf.mediaProbeJson) : "—"}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-cyan-300">
-                      {ep.youtubeVideoId || "—"}
+                      <div>{ep.youtubeVideoId || "—"}</div>
+                      {snap && (
+                        <div className="mt-0.5 text-[10px] text-slate-400">
+                          {snap.views}v / +{snap.subscribersGained}s
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <CommandButtons
@@ -146,7 +222,7 @@ export default async function DashboardPage() {
               })}
               {epRows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                     No episodes synced yet. Run <code>scripts/sync_control_plane.py push</code>.
                   </td>
                 </tr>
@@ -162,17 +238,27 @@ export default async function DashboardPage() {
             Top Topic Queue · Queued
           </h2>
           <div className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-900/60">
-            {topicRows.map((t) => (
-              <div key={t.localId} className="flex items-start justify-between gap-3 px-4 py-3">
-                <div>
-                  <div className="text-sm font-medium text-white">{t.slug}</div>
-                  <div className="mt-0.5 text-xs text-slate-400">{t.topic}</div>
+            {topicRows.map((t) => {
+              const tv = verdictByTopic.get(t.slug);
+              return (
+                <div key={t.localId} className="flex items-start justify-between gap-3 px-4 py-3">
+                  <div>
+                    <div className="text-sm font-medium text-white">{t.slug}</div>
+                    <div className="mt-0.5 text-xs text-slate-400">{t.topic}</div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {tv && (
+                      <span className={`rounded-md border px-2 py-0.5 font-mono text-[10px] ${verdictBadge(tv.decision)}`}>
+                        {tv.decision} {tv.weightedScore}
+                      </span>
+                    )}
+                    <span className="rounded-md border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 font-mono text-xs text-amber-300">
+                      {t.score}
+                    </span>
+                  </div>
                 </div>
-                <span className="shrink-0 rounded-md border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 font-mono text-xs text-amber-300">
-                  {t.score}
-                </span>
-              </div>
-            ))}
+              );
+            })}
             {topicRows.length === 0 && (
               <p className="px-4 py-6 text-center text-xs text-slate-400">No queued topics.</p>
             )}

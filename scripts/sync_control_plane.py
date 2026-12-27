@@ -315,6 +315,7 @@ def collect_payload(db_path: Path) -> dict[str, list[dict[str, Any]]]:
         episodes = []
         manifests = []
         for r in con.execute("SELECT * FROM episodes").fetchall():
+            ep_keys = set(r.keys())
             ep = {
                 "id": r["id"],
                 "channel_slug": r["channel_slug"],
@@ -328,6 +329,11 @@ def collect_payload(db_path: Path) -> dict[str, list[dict[str, Any]]]:
                 "youtube_video_id": r["youtube_video_id"] or "",
                 "format": r["format"] if r["format"] in ("long", "short") else "long",
                 "parent_episode_id": r["parent_episode_id"] or "",
+                "publish_at": (r["publish_at"] or "") if "publish_at" in ep_keys else "",
+                "privacy_mode": (r["privacy_mode"] or "draft") if "privacy_mode" in ep_keys else "draft",
+                "contains_synthetic_media": bool(r["contains_synthetic_media"])
+                if "contains_synthetic_media" in ep_keys
+                else False,
                 "created_at": r["created_at"],
                 "updated_at": r["updated_at"],
             }
@@ -355,8 +361,10 @@ def collect_payload(db_path: Path) -> dict[str, list[dict[str, Any]]]:
                         "generated_at": str(mf.get("generated_at") or ep["updated_at"]),
                     })
 
-        analytics = [
-            {
+        analytics = []
+        for r in con.execute("SELECT * FROM analytics_snapshots").fetchall():
+            ak = set(r.keys())
+            analytics.append({
                 "local_id": int(r["id"]),
                 "episode_id": r["episode_id"],
                 "window_tag": r["window_tag"],
@@ -364,12 +372,16 @@ def collect_payload(db_path: Path) -> dict[str, list[dict[str, Any]]]:
                 "avg_view_dur_s": float(r["avg_view_dur_s"] or 0.0),
                 "avg_view_pct": float(r["avg_view_pct"] or 0.0),
                 "ctr_pct": float(r["ctr_pct"]) if r["ctr_pct"] is not None else None,
+                "subscribers_gained": int(r["subscribers_gained"] or 0) if "subscribers_gained" in ak else 0,
+                "estimated_minutes_watched": float(r["estimated_minutes_watched"] or 0.0)
+                if "estimated_minutes_watched" in ak
+                else 0.0,
+                "likes": int(r["likes"] or 0) if "likes" in ak else 0,
+                "comments_count": int(r["comments_count"] or 0) if "comments_count" in ak else 0,
                 "retention_json": _safe_json(r["retention_json"], []),
                 "raw_json": _safe_json(r["raw_json"], {}),
                 "collected_at": r["collected_at"],
-            }
-            for r in con.execute("SELECT * FROM analytics_snapshots").fetchall()
-        ]
+            })
         llm_calls = [
             {
                 "local_id": int(r["id"]),
@@ -387,21 +399,49 @@ def collect_payload(db_path: Path) -> dict[str, list[dict[str, Any]]]:
             }
             for r in con.execute("SELECT * FROM llm_calls").fetchall()
         ]
-        topics = [
-            {
-                "local_id": int(r["id"]),
-                "channel_slug": r["channel_slug"],
-                "slug": r["slug"],
-                "topic": r["topic"],
-                "hook_angle": r["hook_angle"] or "",
-                "score": int(r["score"] or 0),
-                "source": r["source"] or "llm",
-                "notes": r["notes"] or "",
-                "status": r["status"] or "queued",
-                "created_at": r["created_at"],
-            }
-            for r in con.execute("SELECT * FROM topic_queue").fetchall()
-        ]
+        topics: list[dict[str, Any]] = []
+        has_topics = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='topic_queue'"
+        ).fetchone()
+        if has_topics:
+            topics = [
+                {
+                    "local_id": int(r["id"]),
+                    "channel_slug": r["channel_slug"],
+                    "slug": r["slug"],
+                    "topic": r["topic"],
+                    "hook_angle": r["hook_angle"] or "",
+                    "score": int(r["score"] or 0),
+                    "source": r["source"] or "llm",
+                    "notes": r["notes"] or "",
+                    "status": r["status"] or "queued",
+                    "created_at": r["created_at"],
+                }
+                for r in con.execute("SELECT * FROM topic_queue").fetchall()
+            ]
+        verdicts: list[dict[str, Any]] = []
+        has_verdicts = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='editorial_verdicts'"
+        ).fetchone()
+        if has_verdicts:
+            for r in con.execute("SELECT * FROM editorial_verdicts").fetchall():
+                vk = set(r.keys())
+                verdicts.append({
+                    "local_id": int(r["id"]),
+                    "channel_slug": str(r["channel_slug"] or ""),
+                    "topic_slug": str(r["topic_slug"] or "") if "topic_slug" in vk else "",
+                    "episode_id": str(r["episode_id"] or "") if "episode_id" in vk else "",
+                    "gate": str(r["gate"] or ""),
+                    "decision": str(r["decision"] or ""),
+                    "weighted_score": int(r["weighted_score"] or 0) if "weighted_score" in vk else 0,
+                    "contains_synthetic_media": bool(r["contains_synthetic_media"])
+                    if "contains_synthetic_media" in vk
+                    else False,
+                    "policy_risk": str(r["policy_risk"] or "low") if "policy_risk" in vk else "low",
+                    "reasons_json": _safe_json(r["reasons_json"], []) if "reasons_json" in vk else [],
+                    "citations_json": _safe_json(r["citations_json"], []) if "citations_json" in vk else [],
+                    "created_at": str(r["created_at"] or ""),
+                })
     finally:
         con.close()
 
@@ -412,6 +452,7 @@ def collect_payload(db_path: Path) -> dict[str, list[dict[str, Any]]]:
         "llm_calls": llm_calls,
         "topic_queue": topics,
         "manifests": manifests,
+        "editorial_verdicts": verdicts,
     }
 
 

@@ -114,3 +114,20 @@ style_profile:
     lock_hollow_fill_zero: true
     sequential_fade_indicate: true
     assert_safe_zone: true
+
+publishing:
+  mode: draft
+  long_per_week: 2
+  days_utc: [wed, sun]
+  time_utc: "14:00"
+  short_offset_hours: 24
+  min_lead_hours: 6
+  min_worthiness_score: 78
+  max_scripted_buffer: 100
+  max_rendered_buffer: 6
+  quota_daily_uploads: 6
+policy:
+  max_similarity: 0.55
+  max_rewrite_loops: 1
+  require_gate2_for_schedule: true
+  ai_disclosure_default: false

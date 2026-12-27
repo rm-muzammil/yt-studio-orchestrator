@@ -10,10 +10,12 @@ from typing import Any, Protocol
 from core.knowledge_store import (
     find_similar_episodes,
     index_source_snippets,
+    jaccard_sim,
     record_verdict,
     search_knowledge,
     seed_policy_and_channel_docs,
     sync_episode_fingerprints,
+    tokenize_text,
 )
 
 DEFAULT_MIN_SCORE = 78
@@ -104,6 +106,35 @@ def _weighted_score(scores: dict[str, int]) -> int:
     return int(round(total))
 
 
+def _stem_token(tok: str) -> str:
+    if len(tok) > 4 and tok.endswith("s") and not tok.endswith("ss"):
+        return tok[:-1]
+    return tok
+
+
+def _find_similar_peers(
+    candidate_text: str,
+    peers: list[dict[str, str]],
+) -> tuple[float, str, list[dict[str, Any]]]:
+    cand_stems = {_stem_token(t) for t in tokenize_text(candidate_text)}
+    if not cand_stems or not peers:
+        return 0.0, "", []
+    scored: list[dict[str, Any]] = []
+    for peer in peers:
+        peer_slug = str(peer.get("slug") or "")
+        peer_topic = str(peer.get("topic") or "")
+        peer_text = peer_topic if peer_topic else peer_slug.replace("-", " ")
+        peer_stems = {_stem_token(t) for t in tokenize_text(peer_text)}
+        sim = jaccard_sim(cand_stems, peer_stems)
+        if sim >= 0.15:
+            scored.append({"slug": peer_slug, "topic": peer_topic, "similarity": round(sim, 3)})
+    scored.sort(key=lambda x: float(x["similarity"]), reverse=True)
+    if not scored:
+        return 0.0, "", []
+    top = scored[0]
+    return float(top["similarity"]), str(top["slug"]), scored[:5]
+
+
 def _build_advocate_messages(
     *,
     topic_slug: str,
@@ -147,6 +178,7 @@ def _build_critic_messages(
     sources: list[dict[str, str]],
     channel_cfg: dict[str, Any],
     visual_style: str,
+    batch_peers: list[dict[str, str]] | None = None,
 ) -> list[dict[str, str]]:
     payload = {
         "channel_niche": channel_cfg.get("niche", ""),
@@ -161,6 +193,7 @@ def _build_critic_messages(
             for d in policy_docs
         ],
         "similar_existing_episodes": similar_episodes,
+        "batch_peer_topics": batch_peers or [],
         "factual_sources": sources,
     }
     return [
@@ -184,7 +217,14 @@ def _build_critic_messages(
                 "When rewriting, keep the topic a sharp, curiosity-driven question "
                 "or myth-busting hook (max 85 chars, ASCII hyphens only)—never flatten "
                 "it into a dry textbook or safety-brochure title. "
-                "Keep rewrite=null only when verdict=PASS and false_premise=false."
+                "Keep rewrite=null only when verdict=PASS and false_premise=false. "
+                "Strict score calibration: 90-100 = rare top-10% breakthrough premise; "
+                "78-89 = strong standalone video; 60-77 = decent but generic, minor, or "
+                "clustered with batch_peer_topics (prefer MODIFY or SKIP); <60 = weak or "
+                "risky. Never inflate scores into the 90s for routine ideas. If 2+ items in "
+                "batch_peer_topics already share the same object/setting (e.g., phones on "
+                "airplanes), slash originality by 25-40 points and return MODIFY (different "
+                "angle/setting) or SKIP to prevent repetitive channel clustering."
             ),
         },
         {"role": "user", "content": json.dumps(payload, indent=2)},
@@ -252,6 +292,7 @@ def evaluate_topic(
     db_path: Path | None = None,
     advocate_role: str = "research_scoring",
     critic_role: str = "fact_and_qa_critic",
+    peer_topics: list[dict[str, str]] | None = None,
     persist: bool = True,
 ) -> dict[str, Any]:
     channel_slug = str(channel_cfg.get("slug") or "").strip()
@@ -283,12 +324,18 @@ def evaluate_topic(
         rounds_run = round_idx + 1
         is_final_round = round_idx == max_rounds - 1
 
+        cand_text = f"{cur_topic} {cur_hook}".strip()
         max_sim, sim_ref, sim_matches = find_similar_episodes(
             channel_slug,
-            f"{cur_topic} {cur_hook}".strip(),
+            cand_text,
             exclude_slug=episode_id,
             db_path=db_path,
         )
+        peer_list = peer_topics or []
+        peer_sim, peer_ref, _ = _find_similar_peers(cand_text, peer_list)
+        if peer_sim > max_sim:
+            max_sim = peer_sim
+            sim_ref = f"peer:{peer_ref}"
         policy_docs = search_knowledge(
             cur_topic,
             doc_types=("policy", "channel_rule"),
@@ -333,6 +380,7 @@ def evaluate_topic(
                 sources=source_docs,
                 channel_cfg=channel_cfg,
                 visual_style=visual_style,
+                batch_peers=peer_list[-15:],
             ),
             channel_slug=channel_slug,
             episode_slug=episode_id or cur_slug,

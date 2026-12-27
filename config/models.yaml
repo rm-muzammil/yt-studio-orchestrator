@@ -31,9 +31,12 @@ roles:
     - { provider: openrouter, model: "${OPENROUTER_STRONG_MODEL}" }
 
   fact_and_qa_critic:
-    - { provider: groq,       model: "${GROQ_MODEL}" }
-    - { provider: openrouter, model: "${OPENROUTER_STRONG_MODEL}" }
-    - { provider: gemini,     model: "${GEMINI_MODEL}" }
+    - provider: gemini
+      model: ${GEMINI_MODEL}
+    - provider: groq
+      model: ${GROQ_MODEL}
+    - provider: openrouter
+      model: ${OPENROUTER_FAST_MODEL}
 
   seo_and_titles:
     - { provider: groq,       model: "${GROQ_MODEL}" }

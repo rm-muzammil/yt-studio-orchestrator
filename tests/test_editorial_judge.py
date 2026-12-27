@@ -451,3 +451,78 @@ def test_judge_queue_preview_apply_and_skip_already_judged(tmp_path: Path) -> No
     )
     assert rerun["evaluated"] == 0
     assert rerun["skipped_already_judged"] == 1
+
+
+def test_judge_peer_cluster_similarity_detection(tmp_path: Path) -> None:
+    db = tmp_path / "studio.db"
+    init_db(db)
+    cfg = _seed_cfg()
+    upsert_channel(cfg, db_path=db)
+
+    seen_payloads: list[str] = []
+
+    class _CapturingRouter:
+        def __init__(self, responses: list[dict[str, Any]]) -> None:
+            self._responses = list(responses)
+            self.calls = 0
+
+        def complete(
+            self,
+            role: str,
+            messages: list[dict[str, str]],
+            *,
+            channel_slug: str = "",
+            episode_slug: str = "",
+            temperature: float = 0.45,
+            max_tokens: int = 4096,
+            timeout: int = 75,
+            expect_json: bool = False,
+            required_keys: tuple[str, ...] | None = None,
+        ) -> dict[str, Any]:
+            if role == "fact_and_qa_critic":
+                seen_payloads.append(messages[-1]["content"])
+            res = self._responses[self.calls]
+            self.calls += 1
+            return res
+
+    router = _CapturingRouter([
+        {"json": {"angle": "repeat", "hook_0_8s": "h", "why_watch_15s": "w", "trend_status": "evergreen"}},
+        {
+            "json": {
+                "verdict": "PASS",
+                "scores": {
+                    "trend_freshness": 85,
+                    "niche_fit": 90,
+                    "originality": 95,
+                    "fact_integrity": 92,
+                    "monetization_safety": 95,
+                },
+                "policy_risk": "low",
+                "false_premise": False,
+                "sensitive_persona_risk": False,
+                "photoreal_real_event": False,
+                "reasons": ["Solid physics"],
+                "citations": [],
+                "rewrite": None,
+            }
+        },
+    ])
+    verdict = evaluate_topic(
+        channel_cfg=cfg,
+        topic_slug="phone-explode-plane-2",
+        topic="Can smartphones explode inside a plane pocket?",
+        peer_topics=[
+            {
+                "slug": "phone-explosion-cabin",
+                "topic": "Can a smartphone explode in your pocket on a plane?",
+            }
+        ],
+        router=router,
+        max_rewrite_loops=0,
+        db_path=db,
+    )
+    assert verdict["decision"] == "SKIP"
+    assert verdict["similar_ref"].startswith("peer:phone-explosion-cabin")
+    assert verdict["max_similarity"] >= 0.55
+    assert "batch_peer_topics" in seen_payloads[0]
+    assert "phone-explosion-cabin" in seen_payloads[0]

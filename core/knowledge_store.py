@@ -34,6 +34,34 @@ _FTS_STOPWORDS = frozenset({
     "you",
     "your",
     "or",
+    "an",
+    "as",
+    "at",
+    "be",
+    "by",
+    "do",
+    "does",
+    "go",
+    "if",
+    "in",
+    "is",
+    "it",
+    "no",
+    "of",
+    "on",
+    "so",
+    "to",
+    "up",
+    "us",
+    "we",
+    "will",
+    "would",
+    "could",
+    "should",
+    "about",
+    "inside",
+    "actually",
+    "really",
 })
 
 POLICY_SEED_DOCS: tuple[dict[str, str], ...] = (
@@ -487,5 +515,54 @@ def list_verdicts(channel_slug: str, limit: int = 20, db_path: Path | None = Non
                 "created_at": str(r["created_at"]),
             })
         return out
+    finally:
+        conn.close()
+
+
+def get_latest_verdict(
+    channel_slug: str,
+    *,
+    episode_id: str = "",
+    topic_slug: str = "",
+    gate: str = "",
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    ensure_knowledge_tables(db_path)
+    clauses = ["channel_slug = ?"]
+    params: list[Any] = [channel_slug]
+    if episode_id:
+        clauses.append("episode_id = ?")
+        params.append(episode_id)
+    if topic_slug:
+        clauses.append("topic_slug = ?")
+        params.append(topic_slug)
+    if gate:
+        clauses.append("gate = ?")
+        params.append(gate)
+    sql = (
+        "SELECT * FROM editorial_verdicts WHERE "
+        + " AND ".join(clauses)
+        + " ORDER BY id DESC LIMIT 1"
+    )
+    conn = connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(sql, params).fetchone()
+        if not row:
+            return None
+        return {
+            "id": int(row["id"]),
+            "channel_slug": str(row["channel_slug"]),
+            "topic_slug": str(row["topic_slug"]),
+            "episode_id": str(row["episode_id"]),
+            "gate": str(row["gate"]),
+            "decision": str(row["decision"]),
+            "weighted_score": int(row["weighted_score"]),
+            "contains_synthetic_media": bool(row["contains_synthetic_media"]),
+            "policy_risk": str(row["policy_risk"]),
+            "reasons": json.loads(str(row["reasons_json"])),
+            "citations": json.loads(str(row["citations_json"])),
+            "created_at": str(row["created_at"]),
+        }
     finally:
         conn.close()

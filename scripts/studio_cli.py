@@ -962,7 +962,6 @@ def cmd_import_kaggle(args) -> None:
         zip_path=args.zip,
         from_dir=args.from_dir,
         run_rethumb=args.rethumb,
-        no_push=args.no_push,
         hero_shift=args.hero_shift,
         left_fx=args.left_fx,
         right_fx=args.right_fx,
@@ -989,6 +988,7 @@ def cmd_run_kaggle(args) -> None:
         dry_run=args.dry_run,
         skip_import=args.skip_import,
         run_rethumb=args.rethumb,
+        no_push=args.no_push,
     )
     print(json.dumps(out, indent=2, ensure_ascii=False))
 

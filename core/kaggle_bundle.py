@@ -688,13 +688,13 @@ probe_rc = sh([
 upgraded_art = False
 if probe_rc != 0:
     print("[run_bundle] diffusers probe failed; upgrading art stack...", flush=True)
-    sh([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "diffusers", "huggingface-hub", "accelerate", "pillow"])
+    sh([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "transformers", "diffusers", "huggingface-hub", "accelerate", "pillow"])
     upgraded_art = True
 
 art_rc = sh([sys.executable, str(art_src)], check=False)
 if art_rc != 0 and not upgraded_art:
     print("[run_bundle] hero art failed under qwen-tts pins; upgrading art stack & retrying once...", flush=True)
-    sh([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "diffusers", "huggingface-hub", "accelerate", "pillow"])
+    sh([sys.executable, "-m", "pip", "install", "-q", "--upgrade", "transformers", "diffusers", "huggingface-hub", "accelerate", "pillow"])
     sh([sys.executable, str(art_src)])
 elif art_rc != 0:
     raise RuntimeError(f"generate_hero_art.py failed (rc={art_rc}) even after upgrading art stack")
